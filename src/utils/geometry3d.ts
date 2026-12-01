@@ -1,4 +1,5 @@
 import { Point2D, Slot, Vehicle } from '../types/game';
+import { getRoadShapeById, RoadShapeId } from './roadShapes';
 
 // 3D World Camera Calibration matching video perspective (~58 deg pitch)
 export const CAMERA_FOV = 38;
@@ -11,11 +12,15 @@ export const ROAD_PLANE_H = 10.72;
 export const ROAD_Z_TOP = -10.07;
 export const ROAD_Z_BOTTOM = 0.65;
 
-function uvToWorld(u: number, v: number): Point2D {
+export function uvToWorld(u: number, v: number): Point2D {
   return {
     x: (u - 0.5) * ROAD_PLANE_W,
     z: ROAD_Z_TOP + v * ROAD_PLANE_H,
   };
+}
+
+export function worldToRoadUV(x: number, z: number): [number, number] {
+  return [x / ROAD_PLANE_W + 0.5, (z - ROAD_Z_TOP) / ROAD_PLANE_H];
 }
 
 export const RING_ROWS = 44;
@@ -37,46 +42,7 @@ export const LOT_BOUNDS_3D = {
 export const EXIT_ROAD_Z = 3.92;
 export const EXIT_GATE_X = 4.65;
 
-// Closed clockwise Rounded-Triangle Loop traced directly from image_45302b30.png (index 0 = Bottom-Center)
-const RING_UV_3D: Array<[number, number]> = [
-  [0.500, 0.898], // 0: Bottom-Center (right above Slot 3)
-  [0.355, 0.881], // 1: Bottom-Left-Mid
-  [0.252, 0.790], // 2: Bottom-Left-Corner
-  [0.247, 0.700], // 3: Mid-Left (Left Feeder Merge!)
-  [0.320, 0.570], // 4: Upper-Left-Shoulder
-  [0.500, 0.425], // 5: Top-Peak (Rounded Arch Peak)
-  [0.677, 0.572], // 6: Upper-Right-Shoulder
-  [0.750, 0.700], // 7: Mid-Right (Right Feeder Merge!)
-  [0.748, 0.790], // 8: Bottom-Right-Corner
-  [0.644, 0.880], // 9: Bottom-Right-Mid
-];
-const RING_CTRL_3D: Point2D[] = RING_UV_3D.map(([u, v]) => uvToWorld(u, v));
-
-// Left Feeder Highway: index 0 = merges into lower-left of rounded-triangle loop, curves out & up top-left
-const LEFT_FEEDER_UV: Array<[number, number]> = [
-  [0.238, 0.715],
-  [0.175, 0.692],
-  [0.105, 0.630],
-  [0.052, 0.530],
-  [0.035, 0.400],
-  [0.031, 0.240],
-  [0.036, 0.060],
-  [0.040, -0.350],
-];
-const LEFT_FEEDER_CTRL: Point2D[] = LEFT_FEEDER_UV.map(([u, v]) => uvToWorld(u, v));
-
-// Right Feeder Highway: index 0 = merges into lower-right of rounded-triangle loop, curves out & up top-right
-const RIGHT_FEEDER_UV: Array<[number, number]> = [
-  [0.762, 0.715],
-  [0.825, 0.688],
-  [0.895, 0.620],
-  [0.945, 0.520],
-  [0.957, 0.360],
-  [0.961, 0.200],
-  [0.955, 0.040],
-  [0.952, -0.350],
-];
-const RIGHT_FEEDER_CTRL: Point2D[] = RIGHT_FEEDER_UV.map(([u, v]) => uvToWorld(u, v));
+// Road splines are built dynamically per RoadShapeId via roadShapes.ts
 
 export interface SampledSpline3D {
   points: Point2D[];
@@ -152,9 +118,37 @@ function buildOpenSpline(ctrl: Point2D[], subdivisionsPerSeg = 20): SampledSplin
   return { points, cumLengths, totalLength: total };
 }
 
-export const RING_SPLINE_3D = buildClosedSpline(RING_CTRL_3D);
-export const LEFT_FEEDER_SPLINE = buildOpenSpline(LEFT_FEEDER_CTRL);
-export const RIGHT_FEEDER_SPLINE = buildOpenSpline(RIGHT_FEEDER_CTRL);
+export interface ActiveTunnel3D {
+  startFrac: number;
+  endFrac: number;
+  style: 'stone' | 'snowbrick';
+}
+
+export interface ActiveOverpass3D {
+  startFrac: number;
+  endFrac: number;
+  bridgeStartFrac: number;
+  bridgeEndFrac: number;
+  peakLift: number;
+  underpassFrac: number;
+  crossingXZ: Point2D;
+  underpassDir: Point2D;
+  bridgeDeckPoints: Point2D[];
+}
+
+export interface ActiveRoadGeometry3D {
+  id: RoadShapeId;
+  ringSpline: SampledSpline3D;
+  leftFeederSpline: SampledSpline3D;
+  rightFeederSpline: SampledSpline3D;
+  leftMergeFrac: number;
+  rightMergeFrac: number;
+  tunnels: ActiveTunnel3D[];
+  overpasses: ActiveOverpass3D[];
+}
+
+const RING_SUBDIVISIONS = 22;
+const roadGeometryCache = new Map<RoadShapeId, ActiveRoadGeometry3D>();
 
 function findClosestSplineFrac(spline: SampledSpline3D, target: Point2D): number {
   let bestIdx = 0;
@@ -171,9 +165,171 @@ function findClosestSplineFrac(spline: SampledSpline3D, target: Point2D): number
   return spline.cumLengths[bestIdx] / (spline.totalLength || 1);
 }
 
-// Normalized ring fractions [0..1) where the Left and Right feeders join the lower sides of the loop
-export const LEFT_MERGE_FRAC = findClosestSplineFrac(RING_SPLINE_3D, uvToWorld(0.247, 0.700));
-export const RIGHT_MERGE_FRAC = findClosestSplineFrac(RING_SPLINE_3D, uvToWorld(0.750, 0.700));
+function ctrlToArcFrac(
+  spline: SampledSpline3D,
+  ctrlFloat: number,
+  ctrlCount: number
+): number {
+  const wrapped = ((ctrlFloat % ctrlCount) + ctrlCount) % ctrlCount;
+  const idxF = wrapped * RING_SUBDIVISIONS;
+  const i0 = Math.floor(idxF) % (spline.cumLengths.length - 1);
+  const i1 = i0 + 1;
+  const alpha = idxF - Math.floor(idxF);
+  const len = spline.cumLengths[i0] * (1 - alpha) + spline.cumLengths[i1] * alpha;
+  return len / (spline.totalLength || 1);
+}
+
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+export function getOverpassLiftAtFrac(op: ActiveOverpass3D, frac: number): number {
+  if (frac <= op.startFrac || frac >= op.endFrac) return 0;
+  const span = Math.max(0.0001, op.endFrac - op.startFrac);
+  const u = (frac - op.startFrac) / span;
+  const ramp = 0.27;
+  if (u < ramp) {
+    return op.peakLift * smoothstep01(u / ramp);
+  }
+  if (u > 1 - ramp) {
+    return op.peakLift * smoothstep01((1 - u) / ramp);
+  }
+  return op.peakLift;
+}
+
+export function getRoadLiftAtFrac(geom: ActiveRoadGeometry3D, frac: number): number {
+  let maxLift = 0;
+  for (const op of geom.overpasses) {
+    const lift = getOverpassLiftAtFrac(op, frac);
+    if (lift > maxLift) maxLift = lift;
+  }
+  return maxLift;
+}
+
+export function isRingPassengerOccluded(
+  geom: ActiveRoadGeometry3D,
+  frac: number,
+  x: number,
+  z: number,
+  selfLift: number
+): boolean {
+  // 1. Inside a mountain tunnel (keep a small margin at both mouths so people walk cleanly in & out!)
+  for (const tun of geom.tunnels) {
+    const pad = Math.min(0.014, (tun.endFrac - tun.startFrac) * 0.12);
+    if (frac > tun.startFrac + pad && frac < tun.endFrac - pad) {
+      return true;
+    }
+  }
+
+  // 2. Ground underpass directly underneath an elevated bridge deck slab
+  if (selfLift < 0.08 && geom.overpasses.length > 0) {
+    for (const op of geom.overpasses) {
+      for (const bp of op.bridgeDeckPoints) {
+        const dx = x - bp.x;
+        const dz = z - bp.z;
+        if (dx * dx + dz * dz < 0.56 * 0.56) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+export function getRoadGeometryForShape3D(id: RoadShapeId): ActiveRoadGeometry3D {
+  const cached = roadGeometryCache.get(id);
+  if (cached) return cached;
+
+  const spec = getRoadShapeById(id);
+  const ringSpline = buildClosedSpline(
+    spec.ringUV.map(([u, v]) => uvToWorld(u, v)),
+    RING_SUBDIVISIONS
+  );
+  const leftFeederSpline = buildOpenSpline(spec.leftFeederUV.map(([u, v]) => uvToWorld(u, v)));
+  const rightFeederSpline = buildOpenSpline(spec.rightFeederUV.map(([u, v]) => uvToWorld(u, v)));
+  const leftMergeFrac = findClosestSplineFrac(
+    ringSpline,
+    uvToWorld(spec.leftMergeUV[0], spec.leftMergeUV[1])
+  );
+  const rightMergeFrac = findClosestSplineFrac(
+    ringSpline,
+    uvToWorld(spec.rightMergeUV[0], spec.rightMergeUV[1])
+  );
+
+  const ctrlCount = spec.ringUV.length;
+  const tunnels: ActiveTunnel3D[] = (spec.tunnels ?? []).map((t) => ({
+    startFrac: ctrlToArcFrac(ringSpline, t.startCtrl, ctrlCount),
+    endFrac: ctrlToArcFrac(ringSpline, t.endCtrl, ctrlCount),
+    style: t.style ?? 'stone',
+  }));
+
+  const overpasses: ActiveOverpass3D[] = (spec.overpasses ?? []).map((o) => {
+    const startFrac = ctrlToArcFrac(ringSpline, o.startCtrl, ctrlCount);
+    const endFrac = ctrlToArcFrac(ringSpline, o.endCtrl, ctrlCount);
+    const span = endFrac - startFrac;
+    const bridgeStartFrac = startFrac + span * 0.25;
+    const bridgeEndFrac = endFrac - span * 0.25;
+    const underpassFrac = ctrlToArcFrac(ringSpline, o.underpassCtrl, ctrlCount);
+
+    const underSample = sampleSplineAtDistance3D(
+      ringSpline,
+      underpassFrac * ringSpline.totalLength,
+      false
+    );
+
+    const bridgeDeckPoints: Point2D[] = [];
+    const deckSamples = 18;
+    for (let i = 0; i <= deckSamples; i++) {
+      const f = bridgeStartFrac + (bridgeEndFrac - bridgeStartFrac) * (i / deckSamples);
+      const s = sampleSplineAtDistance3D(ringSpline, f * ringSpline.totalLength, false);
+      bridgeDeckPoints.push(s.point);
+    }
+
+    return {
+      startFrac,
+      endFrac,
+      bridgeStartFrac,
+      bridgeEndFrac,
+      peakLift: o.peakLift,
+      underpassFrac,
+      crossingXZ: underSample.point,
+      underpassDir: underSample.forwardDir,
+      bridgeDeckPoints,
+    };
+  });
+
+  const geom: ActiveRoadGeometry3D = {
+    id,
+    ringSpline,
+    leftFeederSpline,
+    rightFeederSpline,
+    leftMergeFrac,
+    rightMergeFrac,
+    tunnels,
+    overpasses,
+  };
+  roadGeometryCache.set(id, geom);
+  return geom;
+}
+
+export let ACTIVE_ROAD_GEOMETRY = getRoadGeometryForShape3D('triangle');
+export let RING_SPLINE_3D = ACTIVE_ROAD_GEOMETRY.ringSpline;
+export let LEFT_FEEDER_SPLINE = ACTIVE_ROAD_GEOMETRY.leftFeederSpline;
+export let RIGHT_FEEDER_SPLINE = ACTIVE_ROAD_GEOMETRY.rightFeederSpline;
+export let LEFT_MERGE_FRAC = ACTIVE_ROAD_GEOMETRY.leftMergeFrac;
+export let RIGHT_MERGE_FRAC = ACTIVE_ROAD_GEOMETRY.rightMergeFrac;
+
+export function setActiveRoadShape3D(id: RoadShapeId): ActiveRoadGeometry3D {
+  ACTIVE_ROAD_GEOMETRY = getRoadGeometryForShape3D(id);
+  RING_SPLINE_3D = ACTIVE_ROAD_GEOMETRY.ringSpline;
+  LEFT_FEEDER_SPLINE = ACTIVE_ROAD_GEOMETRY.leftFeederSpline;
+  RIGHT_FEEDER_SPLINE = ACTIVE_ROAD_GEOMETRY.rightFeederSpline;
+  LEFT_MERGE_FRAC = ACTIVE_ROAD_GEOMETRY.leftMergeFrac;
+  RIGHT_MERGE_FRAC = ACTIVE_ROAD_GEOMETRY.rightMergeFrac;
+  return ACTIVE_ROAD_GEOMETRY;
+}
 
 export function sampleSplineAtDistance3D(
   spline: SampledSpline3D,
@@ -216,19 +372,27 @@ const RING_LATERAL_OFFSETS_4 = [-0.45, -0.15, 0.15, 0.45];
 const FEEDER_LATERAL_OFFSETS_4 = [-0.30, -0.10, 0.10, 0.30];
 const FEEDER_ENTRY_OFFSET = 1.18; // Wait strictly behind the outer curb of the rounded-triangle loop
 
-// Position of a passenger circulating on the closed rounded-triangle loop
+// Position of a passenger circulating on the closed road loop (supports 3D overpass lift & tunnel/underpass occlusion)
 export function getRingPosition3D(
   rowFloat: number,
   col: number
-): { x: number; z: number; facingAngle: number } {
+): { x: number; y: number; z: number; facingAngle: number; hidden: boolean } {
   const wrapped = ((rowFloat % RING_ROWS) + RING_ROWS) % RING_ROWS;
-  const dist = (wrapped / RING_ROWS) * RING_SPLINE_3D.totalLength;
+  const frac = wrapped / RING_ROWS;
+  const dist = frac * RING_SPLINE_3D.totalLength;
   const { point, normal, forwardDir } = sampleSplineAtDistance3D(RING_SPLINE_3D, dist, false);
   const lateral = RING_LATERAL_OFFSETS_4[col % RING_COLS];
+  const x = point.x + normal.x * lateral;
+  const z = point.z + normal.z * lateral;
+  const lift = getRoadLiftAtFrac(ACTIVE_ROAD_GEOMETRY, frac);
+  const hidden = isRingPassengerOccluded(ACTIVE_ROAD_GEOMETRY, frac, x, z, lift);
+
   return {
-    x: point.x + normal.x * lateral,
-    z: point.z + normal.z * lateral,
+    x,
+    y: 0.145 + lift,
+    z,
     facingAngle: Math.atan2(forwardDir.x, forwardDir.z),
+    hidden,
   };
 }
 

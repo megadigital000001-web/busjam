@@ -1,3 +1,5 @@
+import type { RoadShapeId } from '../utils/roadShapes';
+
 export type BusColor = 'green' | 'cyan' | 'white' | 'orange' | 'yellow';
 
 export type VehicleSize = 'car' | 'van' | 'bus';
@@ -162,6 +164,8 @@ export interface SlotBadgeInfo {
 export interface LevelData {
   levelNumber: number;
   patternName?: string;
+  roadShapeId?: RoadShapeId;
+  roadShapeName?: string;
   vehicles: Vehicle[];
   leftColors: BusColor[];
   rightColors: BusColor[];

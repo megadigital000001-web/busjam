@@ -5,6 +5,7 @@ import { GameCanvas3D, GameCanvasHandle } from './components/GameCanvas3D';
 import { BoosterType, GameStatus } from './types/game';
 import { generateLevel } from './utils/levels';
 import { getPatternForLevel } from './utils/patterns';
+import { getRoadShapeForLevel } from './utils/roadShapes';
 import { sound } from './utils/sound';
 
 const BOOSTER_COST = 20;
@@ -463,9 +464,14 @@ export default function App() {
                     referrerPolicy="no-referrer"
                     className="w-8 h-8 object-contain"
                   />
-                  <h2 className="font-display font-bold text-xl text-[#0B5EC7]">
-                    Level {levelNumber} · {levelData.patternName}
-                  </h2>
+                  <div>
+                    <h2 className="font-display font-bold text-lg text-[#0B5EC7] leading-tight">
+                      Level {levelNumber} · {levelData.patternName}
+                    </h2>
+                    <p className="text-[11px] font-semibold text-slate-500 leading-tight">
+                      {levelData.roadShapeName}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -552,15 +558,17 @@ export default function App() {
                 />
               </div>
 
-              <div className="text-xs font-bold text-slate-600 mb-2">Select Level Pattern</div>
+              <div className="text-xs font-bold text-slate-600 mb-2">Select Level (20 Patterns · 10 Roads)</div>
               <div className="grid grid-cols-4 gap-1.5 max-h-44 overflow-y-auto pr-1">
                 {Array.from({ length: 20 }, (_, i) => i + 1).map((lvl) => {
                   const pat = getPatternForLevel(lvl);
+                  const road = getRoadShapeForLevel(lvl);
                   return (
                     <button
                       key={lvl}
                       type="button"
                       onClick={() => handleSelectLevel(lvl)}
+                      title={`Level ${lvl}: ${pat.name} · ${road.name}`}
                       className={`py-1.5 px-1 rounded-xl font-display font-bold transition-all cursor-pointer tabular-nums flex flex-col items-center leading-tight ${
                         lvl === levelNumber
                           ? 'bg-gradient-to-b from-[#38BDF8] to-[#0284C7] text-white border-2 border-[#FACC15] shadow'

@@ -1,15 +1,24 @@
 import * as THREE from 'three';
 import { COLOR_PALETTES, Passenger, Slot, Vehicle } from '../types/game';
 import {
+  ActiveOverpass3D,
+  ActiveRoadGeometry3D,
+  ActiveTunnel3D,
   EXIT_GATE_X,
   EXIT_ROAD_Z,
   getFeederPosition3D,
+  getOverpassLiftAtFrac,
   getRingPosition3D,
+  getRoadGeometryForShape3D,
   ROAD_PLANE_H,
   ROAD_PLANE_W,
   ROAD_Z_BOTTOM,
   ROAD_Z_TOP,
+  sampleSplineAtDistance3D,
+  SampledSpline3D,
+  worldToRoadUV,
 } from './geometry3d';
+import { getRoadShapeById, RoadShapeId } from './roadShapes';
 
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -35,23 +44,26 @@ function createRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
   return shape;
 }
 
-function createRoadImageTexture(maxAnisotropy = 4): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1600;
-  canvas.height = 1280;
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, maxAnisotropy);
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
+const ROAD_TEX_W = 1600;
+const ROAD_TEX_H = 1280;
+let cachedStaticRoadCanvas: HTMLCanvasElement | null = null;
+let staticRoadPendingListeners: Array<() => void> = [];
+let staticRoadLoading = false;
+
+function ensureStaticRoadCanvas(onReady: () => void): HTMLCanvasElement | null {
+  if (cachedStaticRoadCanvas) return cachedStaticRoadCanvas;
+  staticRoadPendingListeners.push(onReady);
+  if (staticRoadLoading) return null;
+  staticRoadLoading = true;
 
   const img = new Image();
   img.onload = () => {
-    const w = img.naturalWidth || 1600;
-    const h = img.naturalHeight || 1280;
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d')!;
+    const off = document.createElement('canvas');
+    const w = img.naturalWidth || ROAD_TEX_W;
+    const h = img.naturalHeight || ROAD_TEX_H;
+    off.width = w;
+    off.height = h;
+    const ctx = off.getContext('2d')!;
     ctx.drawImage(img, 0, 0, w, h);
 
     const imgData = ctx.getImageData(0, 0, w, h);
@@ -80,9 +92,628 @@ function createRoadImageTexture(maxAnisotropy = 4): THREE.CanvasTexture {
     }
 
     ctx.putImageData(imgData, 0, 0);
-    tex.needsUpdate = true;
+    cachedStaticRoadCanvas = off;
+    const cbs = staticRoadPendingListeners;
+    staticRoadPendingListeners = [];
+    cbs.forEach((cb) => cb());
   };
   img.src = '/assets/aistudio/image_45302b30.png';
+  return null;
+}
+
+function buildSplinePath2D(
+  spline: SampledSpline3D,
+  w: number,
+  h: number,
+  closed: boolean,
+  trimStartDist = 0
+): Path2D {
+  const path = new Path2D();
+  let started = false;
+  for (let i = 0; i < spline.points.length; i++) {
+    if (trimStartDist > 0 && spline.cumLengths[i] < trimStartDist) continue;
+    const [u, v] = worldToRoadUV(spline.points[i].x, spline.points[i].z);
+    const px = u * w;
+    const py = v * h;
+    if (!started) {
+      path.moveTo(px, py);
+      started = true;
+    } else {
+      path.lineTo(px, py);
+    }
+  }
+  if (closed && started) path.closePath();
+  return path;
+}
+
+function buildRingGroundPaths2D(
+  geom: ActiveRoadGeometry3D,
+  w: number,
+  h: number
+): Path2D[] {
+  const spline = geom.ringSpline;
+  const total = spline.totalLength || 1;
+  const isOverpass = (frac: number) =>
+    geom.overpasses.some((op) => frac > op.startFrac + 0.015 && frac < op.endFrac - 0.015);
+
+  if (geom.overpasses.length === 0) {
+    return [buildSplinePath2D(spline, w, h, true)];
+  }
+
+  const paths: Path2D[] = [];
+  let cur: Path2D | null = null;
+  let started = false;
+  for (let i = 0; i < spline.points.length; i++) {
+    const frac = spline.cumLengths[i] / total;
+    if (isOverpass(frac)) {
+      if (cur && started) {
+        paths.push(cur);
+      }
+      cur = null;
+      started = false;
+      continue;
+    }
+    const [u, v] = worldToRoadUV(spline.points[i].x, spline.points[i].z);
+    const px = u * w;
+    const py = v * h;
+    if (!cur) {
+      cur = new Path2D();
+      cur.moveTo(px, py);
+      started = true;
+    } else {
+      cur.lineTo(px, py);
+    }
+  }
+  if (cur && started) paths.push(cur);
+  return paths;
+}
+
+function drawProceduralRoadCanvas(canvas: HTMLCanvasElement, roadShapeId: RoadShapeId): void {
+  const w = ROAD_TEX_W;
+  const h = ROAD_TEX_H;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  const geom = getRoadGeometryForShape3D(roadShapeId);
+  const groundRingPaths = buildRingGroundPaths2D(geom, w, h);
+  const leftPath = buildSplinePath2D(geom.leftFeederSpline, w, h, false);
+  const rightPath = buildSplinePath2D(geom.rightFeederSpline, w, h, false);
+  const allPaths = [leftPath, rightPath, ...groundRingPaths];
+
+  ctx.lineCap = geom.overpasses.length > 0 ? 'butt' : 'round';
+  ctx.lineJoin = 'round';
+
+  // 1. Extruded 3D bottom shadow rim (matching image_45302b30.png)
+  ctx.save();
+  ctx.translate(0, 24);
+  ctx.strokeStyle = '#978B78';
+  ctx.lineWidth = 224;
+  allPaths.forEach((p) => ctx.stroke(p));
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(0, 13);
+  ctx.strokeStyle = '#BDAD99';
+  ctx.lineWidth = 224;
+  allPaths.forEach((p) => ctx.stroke(p));
+  ctx.restore();
+
+  // 2. Cream-beige raised curb top surface
+  ctx.strokeStyle = '#F5E5CC';
+  ctx.lineWidth = 222;
+  allPaths.forEach((p) => ctx.stroke(p));
+
+  // 3. Subtle dark inner curb bevel
+  ctx.strokeStyle = '#313746';
+  ctx.lineWidth = 174;
+  allPaths.forEach((p) => ctx.stroke(p));
+
+  // 4. Slate-blue road asphalt matching image_45302b30.png (#494e61)
+  ctx.strokeStyle = '#494E61';
+  ctx.lineWidth = 160;
+  allPaths.forEach((p) => ctx.stroke(p));
+
+  // 5. Crisp dashed lane centerlines
+  const leftDash = buildSplinePath2D(geom.leftFeederSpline, w, h, false, 0.72);
+  const rightDash = buildSplinePath2D(geom.rightFeederSpline, w, h, false, 0.72);
+  ctx.save();
+  ctx.strokeStyle = '#8F99B0';
+  ctx.lineWidth = 10;
+  ctx.setLineDash([28, 34]);
+  groundRingPaths.forEach((p) => ctx.stroke(p));
+  ctx.stroke(leftDash);
+  ctx.stroke(rightDash);
+  ctx.restore();
+
+  // 6. Dark cast shadow underneath any elevated overpass bridges across the underpass
+  for (const op of geom.overpasses) {
+    const midFrac = (op.startFrac + op.endFrac) * 0.5;
+    const bridgeSample = sampleSplineAtDistance3D(
+      geom.ringSpline,
+      midFrac * geom.ringSpline.totalLength,
+      false
+    );
+    const [cu, cv] = worldToRoadUV(op.crossingXZ.x, op.crossingXZ.z);
+    const angle = Math.atan2(bridgeSample.forwardDir.z, bridgeSample.forwardDir.x);
+    ctx.save();
+    ctx.translate(cu * w, cv * h);
+    ctx.rotate(angle);
+    const grad = ctx.createLinearGradient(0, -145, 0, 145);
+    grad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+    grad.addColorStop(0.24, 'rgba(15, 23, 42, 0.52)');
+    grad.addColorStop(0.5, 'rgba(15, 23, 42, 0.62)');
+    grad.addColorStop(0.76, 'rgba(15, 23, 42, 0.52)');
+    grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(-190, -145, 380, 290);
+    ctx.restore();
+  }
+}
+
+export function updateRoadTexture(tex: THREE.CanvasTexture, roadShapeId: RoadShapeId): void {
+  const canvas = tex.image as HTMLCanvasElement;
+  const spec = getRoadShapeById(roadShapeId);
+
+  if (spec.useStaticPng) {
+    const ready = ensureStaticRoadCanvas(() => {
+      if ((tex.userData as { roadShapeId?: RoadShapeId }).roadShapeId === roadShapeId) {
+        updateRoadTexture(tex, roadShapeId);
+      }
+    });
+    (tex.userData as { roadShapeId?: RoadShapeId }).roadShapeId = roadShapeId;
+    if (ready) {
+      if (canvas.width !== ROAD_TEX_W || canvas.height !== ROAD_TEX_H) {
+        canvas.width = ROAD_TEX_W;
+        canvas.height = ROAD_TEX_H;
+      }
+      const ctx = canvas.getContext('2d')!;
+      ctx.clearRect(0, 0, ROAD_TEX_W, ROAD_TEX_H);
+      ctx.drawImage(ready, 0, 0, ROAD_TEX_W, ROAD_TEX_H);
+      tex.needsUpdate = true;
+    } else {
+      drawProceduralRoadCanvas(canvas, roadShapeId);
+      tex.needsUpdate = true;
+    }
+    return;
+  }
+
+  (tex.userData as { roadShapeId?: RoadShapeId }).roadShapeId = roadShapeId;
+  drawProceduralRoadCanvas(canvas, roadShapeId);
+  tex.needsUpdate = true;
+}
+
+let cachedStoneTexture: THREE.CanvasTexture | null = null;
+function getStoneMasonryTexture(): THREE.CanvasTexture {
+  if (cachedStoneTexture) return cachedStoneTexture;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#7E8BA0';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rows = 8;
+  const rowH = 256 / rows;
+  const tones = ['#738096', '#8693A8', '#6B778D', '#8F9BB0'];
+  for (let r = 0; r < rows; r++) {
+    const cols = 4;
+    const colW = 256 / cols;
+    const offset = (r % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col++) {
+      ctx.fillStyle = tones[(r * 3 + col + 4) % tones.length];
+      ctx.fillRect(col * colW + offset + 3, r * rowH + 3, colW - 6, rowH - 6);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 1.5);
+  cachedStoneTexture = tex;
+  return tex;
+}
+
+function createLoftedSectionGeometry(
+  frames: Array<{ cx: number; cy: number; cz: number; nx: number; nz: number }>,
+  profile: Array<[number, number]>,
+  closedProfile = false
+): THREE.BufferGeometry {
+  const segCount = frames.length;
+  const profCount = profile.length;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < segCount; i++) {
+    const f = frames[i];
+    const u = i / Math.max(1, segCount - 1);
+    for (let j = 0; j < profCount; j++) {
+      const [lat, dy] = profile[j];
+      positions.push(f.cx + f.nx * lat, f.cy + dy, f.cz + f.nz * lat);
+      uvs.push(u * 2, j / Math.max(1, profCount - 1));
+    }
+  }
+
+  const jLimit = closedProfile ? profCount : profCount - 1;
+  for (let i = 0; i < segCount - 1; i++) {
+    for (let j = 0; j < jLimit; j++) {
+      const jNext = (j + 1) % profCount;
+      const a = i * profCount + j;
+      const b = (i + 1) * profCount + j;
+      const c = (i + 1) * profCount + jNext;
+      const d = i * profCount + jNext;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function addCurvedTunnel3D(
+  geom: ActiveRoadGeometry3D,
+  tun: ActiveTunnel3D,
+  group: THREE.Group
+): void {
+  const steps = 22;
+  const frames: Array<{
+    cx: number;
+    cy: number;
+    cz: number;
+    nx: number;
+    nz: number;
+    fx: number;
+    fz: number;
+  }> = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const frac = tun.startFrac + (tun.endFrac - tun.startFrac) * (i / steps);
+    const s = sampleSplineAtDistance3D(
+      geom.ringSpline,
+      frac * geom.ringSpline.totalLength,
+      false
+    );
+    frames.push({
+      cx: s.point.x,
+      cy: 0.14,
+      cz: s.point.z,
+      nx: s.normal.x,
+      nz: s.normal.z,
+      fx: s.forwardDir.x,
+      fz: s.forwardDir.z,
+    });
+  }
+
+  const archSteps = 14;
+  const innerR = 0.72;
+  const innerH = 0.90;
+  const outerR = 0.96;
+  const outerH = 1.14;
+
+  // 1. Stone Outer Masonry Arch Shell
+  const outerProfile: Array<[number, number]> = [];
+  for (let k = 0; k <= archSteps; k++) {
+    const theta = (k / archSteps) * Math.PI;
+    outerProfile.push([Math.cos(theta) * outerR, Math.sin(theta) * outerH]);
+  }
+  const outerGeo = createLoftedSectionGeometry(frames, outerProfile);
+  const outerMat = new THREE.MeshStandardMaterial({
+    map: getStoneMasonryTexture(),
+    color: tun.style === 'snowbrick' ? 0xcbd5e1 : 0xb0bac9,
+    roughness: 0.82,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+  outerMesh.castShadow = true;
+  outerMesh.receiveShadow = true;
+  group.add(outerMesh);
+
+  // 2. Dark Interior Vault Liner (gives real depth looking inside both mouths!)
+  const innerProfile: Array<[number, number]> = [];
+  for (let k = archSteps; k >= 0; k--) {
+    const theta = (k / archSteps) * Math.PI;
+    innerProfile.push([Math.cos(theta) * innerR, Math.sin(theta) * innerH]);
+  }
+  const innerGeo = createLoftedSectionGeometry(frames, innerProfile);
+  const innerMat = new THREE.MeshStandardMaterial({
+    color: 0x0b1220,
+    roughness: 0.95,
+    side: THREE.DoubleSide,
+  });
+  group.add(new THREE.Mesh(innerGeo, innerMat));
+
+  // 3. Winter Snow Blanket Cap across top crown of the tunnel
+  const snowProfile: Array<[number, number]> = [];
+  const snowSteps = 10;
+  for (let k = 0; k <= snowSteps; k++) {
+    const theta = 0.22 * Math.PI + (k / snowSteps) * (0.56 * Math.PI);
+    snowProfile.push([Math.cos(theta) * (outerR + 0.045), Math.sin(theta) * (outerH + 0.055)]);
+  }
+  const snowGeo = createLoftedSectionGeometry(frames, snowProfile);
+  const snowMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f9ff,
+    roughness: 0.72,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const snowMesh = new THREE.Mesh(snowGeo, snowMat);
+  snowMesh.castShadow = true;
+  snowMesh.receiveShadow = true;
+  group.add(snowMesh);
+
+  // 4. Entrance & Exit Cream-Stone Framed Portals with Glowing Amber Lanterns
+  const portalMat = new THREE.MeshStandardMaterial({ color: 0xf3e4cb, roughness: 0.6 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.75 });
+  const lanternMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.95,
+    roughness: 0.25,
+  });
+
+  const archShape = new THREE.Shape();
+  archShape.absarc(0, 0, outerR + 0.06, 0, Math.PI, false);
+  archShape.lineTo(-innerR, 0);
+  archShape.absarc(0, 0, innerR, Math.PI, 0, true);
+  archShape.closePath();
+  const portalGeo = new THREE.ExtrudeGeometry(archShape, {
+    depth: 0.20,
+    bevelEnabled: true,
+    bevelSize: 0.025,
+    bevelThickness: 0.025,
+  });
+
+  const endFrames = [frames[0], frames[frames.length - 1]];
+  endFrames.forEach((ef, idx) => {
+    const portalGroup = new THREE.Group();
+    portalGroup.position.set(ef.cx, ef.cy, ef.cz);
+    const yaw = Math.atan2(ef.fx, ef.fz);
+    portalGroup.rotation.y = yaw;
+
+    const archFrame = new THREE.Mesh(portalGeo, portalMat);
+    archFrame.position.z = -0.10;
+    archFrame.scale.y = outerH / outerR;
+    archFrame.castShadow = true;
+    archFrame.receiveShadow = true;
+    portalGroup.add(archFrame);
+
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.28), pillarMat);
+      pillar.position.set(side * (innerR + 0.14), 0.22, 0);
+      pillar.castShadow = true;
+      portalGroup.add(pillar);
+
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), lanternMat);
+      lantern.position.set(side * (innerR + 0.14), 0.50, idx === 0 ? -0.12 : 0.12);
+      portalGroup.add(lantern);
+    }
+
+    group.add(portalGroup);
+  });
+}
+
+function addOverpassBridge3D(
+  geom: ActiveRoadGeometry3D,
+  op: ActiveOverpass3D,
+  group: THREE.Group
+): void {
+  const steps = 36;
+  const frames: Array<{
+    cx: number;
+    cy: number;
+    cz: number;
+    nx: number;
+    nz: number;
+    fx: number;
+    fz: number;
+    lift: number;
+  }> = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const frac = op.startFrac + (op.endFrac - op.startFrac) * (i / steps);
+    const s = sampleSplineAtDistance3D(
+      geom.ringSpline,
+      frac * geom.ringSpline.totalLength,
+      false
+    );
+    const lift = getOverpassLiftAtFrac(op, frac);
+    frames.push({
+      cx: s.point.x,
+      cy: 0.14 + lift,
+      cz: s.point.z,
+      nx: s.normal.x,
+      nz: s.normal.z,
+      fx: s.forwardDir.x,
+      fz: s.forwardDir.z,
+      lift,
+    });
+  }
+
+  // Exact match to ground canvas road proportions (curb ±0.93, bevel ±0.73, asphalt ±0.67)
+  // 1. Stone Bridge Girder / Underside Deck Box
+  const girderProfile: Array<[number, number]> = [
+    [-0.93, 0.01],
+    [-0.93, -0.18],
+    [0.93, -0.18],
+    [0.93, 0.01],
+  ];
+  const girderGeo = createLoftedSectionGeometry(frames, girderProfile, true);
+  const girderMat = new THREE.MeshStandardMaterial({
+    color: 0xb0a18f,
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  const girderMesh = new THREE.Mesh(girderGeo, girderMat);
+  girderMesh.castShadow = true;
+  girderMesh.receiveShadow = true;
+  group.add(girderMesh);
+
+  // 2. Cream Raised Curbs on Left & Right Edges
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0xf5e5cc, roughness: 0.56 });
+  for (const side of [-1, 1]) {
+    const inner = side * 0.72;
+    const outer = side * 0.93;
+    const pA = Math.min(inner, outer);
+    const pB = Math.max(inner, outer);
+    const curbProfile: Array<[number, number]> = [
+      [pA, 0.0],
+      [pA, 0.06],
+      [pB, 0.06],
+      [pB, 0.0],
+    ];
+    const curbMesh = new THREE.Mesh(
+      createLoftedSectionGeometry(frames, curbProfile, true),
+      curbMat
+    );
+    curbMesh.castShadow = true;
+    curbMesh.receiveShadow = true;
+    group.add(curbMesh);
+  }
+
+  // 3. Slate-Blue Bridge Roadway Asphalt
+  const asphaltProfile: Array<[number, number]> = [
+    [-0.72, 0.025],
+    [0.72, 0.025],
+  ];
+  const asphaltGeo = createLoftedSectionGeometry(frames, asphaltProfile, false);
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: 0x494e61,
+    roughness: 0.85,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  const asphaltMesh = new THREE.Mesh(asphaltGeo, asphaltMat);
+  asphaltMesh.receiveShadow = true;
+  group.add(asphaltMesh);
+
+  // 4. Bridge Dashed Centerline Strips & Safety Guardrails along Elevated Span
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0x8f99b0 });
+  const dashGeo = new THREE.BoxGeometry(0.085, 0.014, 0.24);
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xf5e5cc, roughness: 0.45 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.55 });
+  const postGeo = new THREE.CylinderGeometry(0.032, 0.036, 0.24, 8);
+
+  const elevatedFrames = frames.filter((f) => f.lift > op.peakLift * 0.42);
+  for (let i = 1; i < frames.length - 1; i += 2) {
+    const f = frames[i];
+    const yaw = Math.atan2(f.fx, f.fz);
+    const dash = new THREE.Mesh(dashGeo, dashMat);
+    dash.position.set(f.cx, f.cy + 0.034, f.cz);
+    dash.rotation.y = yaw;
+    group.add(dash);
+
+    if (f.lift > op.peakLift * 0.42 && i % 4 === 1) {
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(f.cx + f.nx * (side * 0.84), f.cy + 0.16, f.cz + f.nz * (side * 0.84));
+        post.castShadow = true;
+        group.add(post);
+      }
+    }
+  }
+
+  if (elevatedFrames.length >= 2) {
+    for (const side of [-1, 1]) {
+      const lat = side * 0.84;
+      const railProfile: Array<[number, number]> = [
+        [lat - 0.03, 0.24],
+        [lat - 0.03, 0.29],
+        [lat + 0.03, 0.29],
+        [lat + 0.03, 0.24],
+      ];
+      const railMesh = new THREE.Mesh(
+        createLoftedSectionGeometry(elevatedFrames, railProfile, true),
+        railMat
+      );
+      railMesh.castShadow = true;
+      group.add(railMesh);
+    }
+  }
+
+  // 5. Sturdy Bridge Piers flanking the ground underpass (outside underpass curbs ±1.22!)
+  const midFrac = (op.startFrac + op.endFrac) * 0.5;
+  const bridgeMid = sampleSplineAtDistance3D(
+    geom.ringSpline,
+    midFrac * geom.ringSpline.totalLength,
+    false
+  );
+  const pierMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78 });
+  const pierH = Math.max(0.4, op.peakLift - 0.04);
+  const pierGeo = new THREE.CylinderGeometry(0.13, 0.16, pierH, 12);
+  const plinthGeo = new THREE.BoxGeometry(0.42, 0.14, 0.42);
+
+  for (const dirSign of [-1, 1]) {
+    const px = op.crossingXZ.x + bridgeMid.forwardDir.x * (dirSign * 1.24);
+    const pz = op.crossingXZ.z + bridgeMid.forwardDir.z * (dirSign * 1.24);
+    for (const side of [-0.66, 0.66]) {
+      const sx = px + bridgeMid.normal.x * side;
+      const sz = pz + bridgeMid.normal.z * side;
+      const pier = new THREE.Mesh(pierGeo, pierMat);
+      pier.position.set(sx, 0.14 + pierH * 0.5, sz);
+      pier.castShadow = true;
+      pier.receiveShadow = true;
+      group.add(pier);
+
+      const plinth = new THREE.Mesh(plinthGeo, plinthMat);
+      plinth.position.set(sx, 0.18, sz);
+      group.add(plinth);
+    }
+  }
+}
+
+export function disposeGroupChildren(group: THREE.Group): void {
+  const mats = new Set<THREE.Material>();
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    group.remove(child);
+    child.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => mats.add(m));
+        } else if (obj.material) {
+          mats.add(obj.material);
+        }
+      }
+    });
+  }
+  mats.forEach((m) => m.dispose());
+}
+
+export function updateRoadStructures(
+  group: THREE.Group,
+  roadShapeId: RoadShapeId
+): void {
+  disposeGroupChildren(group);
+  const geom = getRoadGeometryForShape3D(roadShapeId);
+  for (const op of geom.overpasses) {
+    addOverpassBridge3D(geom, op, group);
+  }
+  for (const tun of geom.tunnels) {
+    addCurvedTunnel3D(geom, tun, group);
+  }
+}
+
+function createRoadImageTexture(maxAnisotropy = 4): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = ROAD_TEX_W;
+  canvas.height = ROAD_TEX_H;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  updateRoadTexture(tex, 'triangle');
   return tex;
 }
 
@@ -129,6 +760,7 @@ function createBadgeSignTexture(
 
 export interface EnvironmentHandles {
   roadTex: THREE.CanvasTexture;
+  roadStructuresGroup: THREE.Group;
   slotLockMeshes: Map<number, THREE.Mesh>;
   slotHitboxes: THREE.Mesh[];
 }
@@ -358,9 +990,13 @@ export function buildEnvironment3D(
     envGroup.add(slotGroup);
   }
 
+  const roadStructuresGroup = new THREE.Group();
+  envGroup.add(roadStructuresGroup);
+
   scene.add(envGroup);
   return {
     roadTex,
+    roadStructuresGroup,
     slotLockMeshes,
     slotHitboxes,
   };
@@ -649,6 +1285,8 @@ export class PassengerCrowd3D {
         scaleFactor = 1 + Math.sin(t * Math.PI) * 0.16;
       } else if (p.state === 'ring') {
         const pos = getRingPosition3D(p.ringRow + ringPhase, p.ringCol);
+        if (pos.hidden) continue;
+        py = pos.y;
         if (p.hopProgress < 1) {
           const t = Math.max(0, Math.min(1, p.hopProgress));
           const s = t * t * (3 - 2 * t);
@@ -691,7 +1329,7 @@ export class PassengerCrowd3D {
       const baseY = py + walkBob;
 
       // 1. Contact shadow
-      _pos.set(px, p.state === 'hopping' ? 0.18 : 0.155, pz);
+      _pos.set(px, p.state === 'hopping' ? 0.18 : py + 0.025, pz);
       _quat.identity();
       const sScale = p.state === 'hopping' ? Math.max(0.45, 1 - (py - 0.145) * 0.25) : 1;
       _scale.setScalar(sScale);

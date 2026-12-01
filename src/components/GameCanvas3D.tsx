@@ -28,12 +28,16 @@ import {
   RING_COLS,
   RING_ROWS,
   samplePolyline3D,
+  setActiveRoadShape3D,
 } from '../utils/geometry3d';
 import {
   buildEnvironment3D,
   createVehicleGroup3D,
+  disposeGroupChildren,
   EnvironmentHandles,
   PassengerCrowd3D,
+  updateRoadStructures,
+  updateRoadTexture,
   VehicleMeshHandle,
 } from '../utils/meshes3d';
 import { sound } from '../utils/sound';
@@ -147,6 +151,9 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     };
 
     const syncLevelToScene = (data: LevelData) => {
+      const roadShapeId = data.roadShapeId ?? 'triangle';
+      setActiveRoadShape3D(roadShapeId);
+
       const sim = simRef.current;
       const root = sim.vehicleGroupRoot;
       if (root) {
@@ -160,6 +167,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       const slots = createInitialSlots3D();
 
       if (sim.envHandles) {
+        updateRoadTexture(sim.envHandles.roadTex, roadShapeId);
+        updateRoadStructures(sim.envHandles.roadStructuresGroup, roadShapeId);
         for (const slot of slots) {
           const lockMesh = sim.envHandles.slotLockMeshes.get(slot.index);
           if (lockMesh) lockMesh.visible = slot.locked;
@@ -330,7 +339,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       scene.add(vehicleGroupRoot);
       simRef.current.vehicleGroupRoot = vehicleGroupRoot;
 
-      const crowd = new PassengerCrowd3D(scene, 540);
+      const crowd = new PassengerCrowd3D(scene, 600);
       simRef.current.crowd = crowd;
 
       const exhaustGeo = new THREE.SphereGeometry(0.14, 8, 6);
@@ -722,7 +731,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
             const ringPassengers = sim.passengers.filter((psg) => psg.state === 'ring');
             for (const cand of ringPassengers) {
               const pos = getRingPosition3D(cand.ringRow + sim.ringPhase, cand.ringCol);
-              if (pos.z < -1.55) continue;
+              if (pos.hidden || pos.z < -1.55) continue;
 
               // Find matching parked buses that still have capacity and cooldown ready
               let bestBus: Vehicle | null = null;
@@ -886,6 +895,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
         renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
         crowd.dispose();
+        disposeGroupChildren(envHandles.roadStructuresGroup);
         envHandles.roadTex.dispose();
         exhaustGeo.dispose();
         exhaustMat.dispose();

@@ -6,6 +6,7 @@ import {
   obbOverlap3D,
 } from './geometry3d';
 import { getPatternForLevel, PatternPart } from './patterns';
+import { getRoadShapeForLevel } from './roadShapes';
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -347,9 +348,13 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
     }
   }
 
+  const roadShape = getRoadShapeForLevel(levelNumber);
+
   return {
     levelNumber,
     patternName: pattern.name,
+    roadShapeId: roadShape.id,
+    roadShapeName: roadShape.name,
     vehicles,
     leftColors,
     rightColors,
