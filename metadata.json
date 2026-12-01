@@ -1,0 +1,6 @@
+{
+  "name": "Frost Bus Jam",
+  "description": "Colorful bus sorting and passenger boarding puzzle game with looped tracks, multi-directional parking lots, and winter scenery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

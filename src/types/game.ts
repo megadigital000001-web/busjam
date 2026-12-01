@@ -1,0 +1,173 @@
+export type BusColor = 'green' | 'cyan' | 'white' | 'orange' | 'yellow';
+
+export type VehicleSize = 'car' | 'van' | 'bus';
+
+export interface ColorPalette {
+  id: BusColor;
+  label: string;
+  body: string;
+  bodyDark: string;
+  roof: string;
+  roofBorder: string;
+  arrow: string;
+  passengerShirt: string;
+  passengerShade: string;
+  badgeBg: string;
+  badgeText: string;
+}
+
+export const COLOR_PALETTES: Record<BusColor, ColorPalette> = {
+  green: {
+    id: 'green',
+    label: 'Lime',
+    body: '#7ED91E',
+    bodyDark: '#55A808',
+    roof: '#9AF038',
+    roofBorder: '#64BC12',
+    arrow: '#FFFFFF',
+    passengerShirt: '#86EA22',
+    passengerShade: '#5BB00C',
+    badgeBg: '#5CC914',
+    badgeText: '#FFFFFF',
+  },
+  cyan: {
+    id: 'cyan',
+    label: 'Cyan',
+    body: '#09D3F5',
+    bodyDark: '#009AC4',
+    roof: '#47E7FF',
+    roofBorder: '#04B4D8',
+    arrow: '#FFFFFF',
+    passengerShirt: '#18DDFB',
+    passengerShade: '#03A6C7',
+    badgeBg: '#08BBE3',
+    badgeText: '#FFFFFF',
+  },
+  white: {
+    id: 'white',
+    label: 'White',
+    body: '#F8FAFC',
+    bodyDark: '#CBD5E1',
+    roof: '#FFFFFF',
+    roofBorder: '#E2E8F0',
+    arrow: '#1E293B',
+    passengerShirt: '#FFFFFF',
+    passengerShade: '#CBD5E1',
+    badgeBg: '#F1F5F9',
+    badgeText: '#0F172A',
+  },
+  orange: {
+    id: 'orange',
+    label: 'Orange',
+    body: '#FF7D1A',
+    bodyDark: '#CC5100',
+    roof: '#FF9E4A',
+    roofBorder: '#E66509',
+    arrow: '#FFFFFF',
+    passengerShirt: '#FF8626',
+    passengerShade: '#D15B08',
+    badgeBg: '#F26B11',
+    badgeText: '#FFFFFF',
+  },
+  yellow: {
+    id: 'yellow',
+    label: 'Yellow',
+    body: '#FFD60A',
+    bodyDark: '#D9A000',
+    roof: '#FFE84D',
+    roofBorder: '#E5B800',
+    arrow: '#1E293B',
+    passengerShirt: '#FFE01B',
+    passengerShade: '#D19E00',
+    badgeBg: '#F5C400',
+    badgeText: '#1E293B',
+  },
+};
+
+export interface Point2D {
+  x: number;
+  z: number;
+}
+
+export interface Vehicle {
+  id: string;
+  color: BusColor;
+  size: VehicleSize;
+  capacity: number;
+  boarded: number;
+  x: number;
+  z: number;
+  angle: number;
+  width: number;
+  depth: number;
+  state: 'lot' | 'exiting' | 'slot' | 'departing' | 'gone';
+  slotIndex: number | null;
+  bumpTimer: number;
+  exitPath: Point2D[];
+  exitProgress: number;
+  departProgress: number;
+  lastBoardTime: number;
+}
+
+export interface Slot {
+  index: number;
+  x: number;
+  z: number;
+  angle: number;
+  isVip: boolean;
+  locked: boolean;
+  unlockCost: number;
+  vehicleId: string | null;
+}
+
+export interface Passenger {
+  id: string;
+  color: BusColor;
+  lane: 'left' | 'right';
+  // Feeder queue position (when waiting on top feeder arm)
+  feederIndex: number;
+  visualFeederPos: number;
+  // Ring circulation state (when circulating inside the oval loop)
+  ringRow: number; // integer row index 0..RING_ROWS-1 (relative to circulating ring offset)
+  ringCol: number; // 0..3 across the 4-abreast road
+  state: 'feeder' | 'ring' | 'hopping' | 'boarded';
+  hopStart: Point2D;
+  hopEnd: Point2D;
+  hopProgress: number;
+  targetVehicleId: string | null;
+  stridePhase: number;
+  isWalking: boolean;
+  bobOffset: number;
+}
+
+export interface ExhaustParticle {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  alpha: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+export interface SlotBadgeInfo {
+  slotIndex: number;
+  screenX: number;
+  screenY: number;
+  remaining: number;
+  color: BusColor;
+}
+
+export interface LevelData {
+  levelNumber: number;
+  patternName?: string;
+  vehicles: Vehicle[];
+  leftColors: BusColor[];
+  rightColors: BusColor[];
+  totalPassengers: number;
+}
+
+export type GameStatus = 'PLAYING' | 'PAUSED' | 'WON' | 'LOST';
+
+export type BoosterType = 'airlift' | 'shuffle' | 'sort';
