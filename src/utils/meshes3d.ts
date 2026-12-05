@@ -768,6 +768,8 @@ function createBadgeSignTexture(
 export interface LaunchPadHandle {
   index: number;
   group: THREE.Group;
+  plinthMesh: THREE.Mesh;
+  deckDisc: THREE.Mesh;
   ringMesh: THREE.Mesh;
   ringMat: THREE.MeshStandardMaterial;
   beaconMat: THREE.MeshStandardMaterial;
@@ -779,6 +781,7 @@ export interface LaunchPadHandle {
 export interface EnvironmentHandles {
   roadTex: THREE.CanvasTexture;
   roadStructuresGroup: THREE.Group;
+  launchZoneApronGroup: THREE.Group;
   slotLockMeshes: Map<number, THREE.Mesh>;
   slotHitboxes: THREE.Mesh[];
   launchPads: LaunchPadHandle[];
@@ -871,10 +874,12 @@ export function buildEnvironment3D(
   shadowCatcher.receiveShadow = true;
   envGroup.add(shadowCatcher);
 
-  // 2. Spaceport Launch Apron & 3 Dedicated 3D Rocket Launch Pads below the 7 boarding cradles
+  // 2. Spaceport Launch Apron & 3 Dedicated 3D Rocket Launch Pads
   const launchZoneGroup = new THREE.Group();
-  launchZoneGroup.position.set(0, 0.05, LAUNCH_PAD_Z);
+  launchZoneGroup.position.set(0, 0.05, 0);
 
+  const launchZoneApronGroup = new THREE.Group();
+  launchZoneApronGroup.position.set(0, 0, LAUNCH_PAD_Z);
   const apronAsphalt = new THREE.Mesh(
     new THREE.ExtrudeGeometry(createRoundedRectShape(10.6, 1.92, 0.28), {
       depth: 0.05,
@@ -889,7 +894,7 @@ export function buildEnvironment3D(
   apronAsphalt.rotation.x = Math.PI / 2;
   apronAsphalt.position.set(0, 0.02, -0.18);
   apronAsphalt.receiveShadow = true;
-  launchZoneGroup.add(apronAsphalt);
+  launchZoneApronGroup.add(apronAsphalt);
 
   const apronRim = new THREE.Mesh(
     new THREE.ExtrudeGeometry(createRoundedRectShape(10.86, 2.14, 0.34), {
@@ -901,7 +906,7 @@ export function buildEnvironment3D(
   apronRim.rotation.x = Math.PI / 2;
   apronRim.position.set(0, 0.005, -0.18);
   apronRim.receiveShadow = true;
-  launchZoneGroup.add(apronRim);
+  launchZoneApronGroup.add(apronRim);
 
   // Subtle yellow guide dashes on the taxiway apron
   const dashMat = new THREE.MeshBasicMaterial({
@@ -914,8 +919,9 @@ export function buildEnvironment3D(
     const dMesh = new THREE.Mesh(dashGeo, dashMat);
     dMesh.rotation.x = -Math.PI / 2;
     dMesh.position.set(dx, 0.032, -0.82);
-    launchZoneGroup.add(dMesh);
+    launchZoneApronGroup.add(dMesh);
   }
+  launchZoneGroup.add(launchZoneApronGroup);
 
   // Build 3 Detailed 3D Launch Pads (Left, Center, Right)
   const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.25 });
@@ -924,27 +930,27 @@ export function buildEnvironment3D(
 
   for (const padSpec of LAUNCH_PADS_3D) {
     const padGroup = new THREE.Group();
-    padGroup.position.set(padSpec.x, 0.03, 0);
+    padGroup.position.set(padSpec.x, 0.03, padSpec.z);
 
-    // Concrete octagon base plinth
+    // Concrete octagon base plinth (visible in Classic Frost; hidden on dedicated spaceport decks)
     const padPlinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.96, 1.06, 0.14, 8),
+      new THREE.CylinderGeometry(0.84, 0.94, 0.11, 8),
       steelDarkMat
     );
-    padPlinth.position.y = 0.06;
+    padPlinth.position.y = 0.05;
     padPlinth.rotation.y = Math.PI / 8;
     padPlinth.castShadow = true;
     padPlinth.receiveShadow = true;
     padGroup.add(padPlinth);
 
-    // Top painted deck plate ("PAD 1 / 2 / 3" + yellow/black hazard ring)
+    // Top painted deck plate ("PAD 1 / 2 / 3" + yellow/black hazard ring for Classic Frost)
     const deckTex = createLaunchPadDeckTexture(padSpec.index + 1);
     const deckDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.92, 24),
+      new THREE.CircleGeometry(0.80, 24),
       new THREE.MeshBasicMaterial({ map: deckTex, transparent: true })
     );
     deckDisc.rotation.x = -Math.PI / 2;
-    deckDisc.position.y = 0.135;
+    deckDisc.position.y = 0.11;
     padGroup.add(deckDisc);
 
     // Glowing Status Ring around blast pit
@@ -959,20 +965,20 @@ export function buildEnvironment3D(
     ringMesh.position.y = 0.14;
     padGroup.add(ringMesh);
 
-    // Red-White Striped Launch Gantry Tower on left side of pad
-    const towerX = -0.82;
-    const towerZ = -0.34;
-    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28), steelDarkMat);
-    towerBase.position.set(towerX, 0.14, towerZ);
+    // Red-White Striped Launch Gantry Tower tucked on the upper-left rim of each pad bay
+    const towerX = -0.68;
+    const towerZ = -0.30;
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.24), steelDarkMat);
+    towerBase.position.set(towerX, 0.09, towerZ);
     towerBase.castShadow = true;
     padGroup.add(towerBase);
 
     for (let seg = 0; seg < 4; seg++) {
       const segMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.16, 0.28, 0.16),
+        new THREE.BoxGeometry(0.15, 0.26, 0.15),
         seg % 2 === 0 ? trussRedMat : trussWhiteMat
       );
-      segMesh.position.set(towerX, 0.34 + seg * 0.28, towerZ);
+      segMesh.position.set(towerX, 0.29 + seg * 0.26, towerZ);
       segMesh.castShadow = true;
       padGroup.add(segMesh);
     }
@@ -984,19 +990,19 @@ export function buildEnvironment3D(
       emissiveIntensity: 0.85,
       roughness: 0.2,
     });
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), beaconMat);
-    beacon.position.set(towerX, 1.40, towerZ);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), beaconMat);
+    beacon.position.set(towerX, 1.30, towerZ);
     padGroup.add(beacon);
 
     // Movable Umbilical Clamp Arm
     const clampArm = new THREE.Group();
-    clampArm.position.set(towerX + 0.04, 0.92, towerZ);
-    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.09), trussWhiteMat);
-    armBeam.position.set(0.33, 0, 0);
+    clampArm.position.set(towerX + 0.04, 0.86, towerZ);
+    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.075, 0.085), trussWhiteMat);
+    armBeam.position.set(0.27, 0, 0);
     armBeam.castShadow = true;
     clampArm.add(armBeam);
-    const clampJaw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.24), steelDarkMat);
-    clampJaw.position.set(0.66, 0, 0);
+    const clampJaw = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.22), steelDarkMat);
+    clampJaw.position.set(0.54, 0, 0);
     clampArm.add(clampJaw);
     // Start swung open slightly
     clampArm.rotation.y = 0.85;
@@ -1013,7 +1019,7 @@ export function buildEnvironment3D(
         depthWrite: false,
       })
     );
-    holoSprite.position.set(towerX, 1.76, towerZ + 0.05);
+    holoSprite.position.set(towerX, 1.68, towerZ + 0.05);
     holoSprite.rotation.x = -Math.PI * 0.18;
     holoSprite.visible = false;
     padGroup.add(holoSprite);
@@ -1022,6 +1028,8 @@ export function buildEnvironment3D(
     launchPads.push({
       index: padSpec.index,
       group: padGroup,
+      plinthMesh: padPlinth,
+      deckDisc,
       ringMesh,
       ringMat,
       beaconMat,
@@ -1134,6 +1142,7 @@ export function buildEnvironment3D(
   return {
     roadTex,
     roadStructuresGroup,
+    launchZoneApronGroup,
     slotLockMeshes,
     slotHitboxes,
     launchPads,
@@ -2255,6 +2264,535 @@ export function createVehicleGroup3D(
     arrowX = halfL * 0.06;
     arrowY = rRad * 1.04;
     nozzleTipX = -halfL * 0.99;
+  } else if (design === 'orbiter') {
+    // --- SPACESHIP 1: ASTRO ORBITER (Winged Space Shuttle) ---
+    const orbPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.82),
+      new THREE.Vector2(rRad * 0.62, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.88, -halfL * 0.30),
+      new THREE.Vector2(rRad * 0.90, halfL * 0.28),
+      new THREE.Vector2(rRad * 0.68, halfL * 0.72),
+      new THREE.Vector2(rRad * 0.36, halfL * 0.94),
+      new THREE.Vector2(0.001, halfL * 1.04),
+    ];
+    const orbGeo = new THREE.LatheGeometry(orbPts, 24);
+    orbGeo.rotateZ(-Math.PI / 2);
+    const orbHull = new THREE.Mesh(orbGeo, bodyMat);
+    orbHull.scale.set(1, 0.84, 1.08);
+    orbHull.castShadow = true;
+    orbHull.receiveShadow = true;
+    rocketBodyGroup.add(orbHull);
+
+    // Thermal-shield nose cap & dark underbelly tile strip
+    const orbNosePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, halfL * 0.70),
+      new THREE.Vector2(rRad * 0.68, halfL * 0.72),
+      new THREE.Vector2(rRad * 0.36, halfL * 0.94),
+      new THREE.Vector2(0.001, halfL * 1.05),
+    ];
+    const orbNoseGeo = new THREE.LatheGeometry(orbNosePts, 20);
+    orbNoseGeo.rotateZ(-Math.PI / 2);
+    const orbNose = new THREE.Mesh(orbNoseGeo, accentMat);
+    orbNose.scale.set(1, 0.84, 1.08);
+    rocketBodyGroup.add(orbNose);
+
+    // Wraparound Curved Shuttle Cockpit Windshield
+    const orbVisorGeo = new THREE.CylinderGeometry(
+      rRad * 0.80,
+      rRad * 0.89,
+      rLen * 0.16,
+      18,
+      1,
+      false,
+      -Math.PI * 0.40,
+      Math.PI * 0.80
+    );
+    orbVisorGeo.rotateZ(-Math.PI / 2);
+    const orbVisor = new THREE.Mesh(orbVisorGeo, glassMat);
+    orbVisor.position.set(halfL * 0.44, rRad * 0.16, 0);
+    orbVisor.scale.set(1, 0.86, 1.06);
+    rocketBodyGroup.add(orbVisor);
+
+    // Dorsal Cargo-Bay Spine Pod + Vertical Tail Stabilizer
+    const bayMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(rLen * 0.44, rRad * 0.34, rRad * 0.76),
+      trimMat
+    );
+    bayMesh.position.set(-halfL * 0.14, rRad * 0.66, 0);
+    bayMesh.castShadow = true;
+    rocketBodyGroup.add(bayMesh);
+
+    const vTailShape = new THREE.Shape();
+    vTailShape.moveTo(0, 0);
+    vTailShape.lineTo(-rLen * 0.18, rRad * 0.94);
+    vTailShape.lineTo(-rLen * 0.34, rRad * 0.88);
+    vTailShape.lineTo(-rLen * 0.28, 0);
+    vTailShape.closePath();
+    const vTailGeo = new THREE.ExtrudeGeometry(vTailShape, {
+      depth: 0.044,
+      bevelEnabled: true,
+      bevelSize: 0.016,
+      bevelThickness: 0.016,
+    });
+    vTailGeo.translate(0, 0, -0.022);
+    const vTail = new THREE.Mesh(vTailGeo, accentMat);
+    vTail.position.set(-halfL * 0.48, rRad * 0.60, 0);
+    vTail.castShadow = true;
+    rocketBodyGroup.add(vTail);
+
+    // Broad Swept Double-Delta Wings (±Z) with contrast leading edges
+    const orbWingShape = new THREE.Shape();
+    orbWingShape.moveTo(halfL * 0.36, 0);
+    orbWingShape.bezierCurveTo(halfL * 0.12, rRad * 0.32, -halfL * 0.26, rRad * 1.18, -halfL * 0.76, rRad * 1.14);
+    orbWingShape.lineTo(-halfL * 0.80, 0);
+    orbWingShape.closePath();
+    const orbWingGeo = new THREE.ExtrudeGeometry(orbWingShape, {
+      depth: 0.055,
+      bevelEnabled: true,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+    });
+    orbWingGeo.translate(0, 0, -0.0275);
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(orbWingGeo, bodyMat);
+      wing.rotation.x = (side * Math.PI) / 2;
+      wing.position.set(0, -rRad * 0.18, side * rRad * 0.44);
+      wing.castShadow = true;
+      rocketBodyGroup.add(wing);
+
+      const oms = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.18, rRad * 0.22, rLen * 0.22, 10),
+        accentMat
+      );
+      oms.rotation.z = -Math.PI / 2;
+      oms.position.set(-halfL * 0.68, rRad * 0.34, side * rRad * 0.54);
+      rocketBodyGroup.add(oms);
+    }
+
+    // Clustered Triple Shuttle Main Engine Nozzles
+    const sBellGeo = new THREE.CylinderGeometry(rRad * 0.20, rRad * 0.30, rLen * 0.15, 12);
+    sBellGeo.rotateZ(-Math.PI / 2);
+    const bellOffsets: Array<[number, number]> = [
+      [rRad * 0.24, 0],
+      [-rRad * 0.16, -rRad * 0.26],
+      [-rRad * 0.16, rRad * 0.26],
+    ];
+    for (const [by, bz] of bellOffsets) {
+      const bell = new THREE.Mesh(sBellGeo, nozzleMat);
+      bell.position.set(-halfL * 0.89, by, bz);
+      bell.castShadow = true;
+      rocketBodyGroup.add(bell);
+    }
+
+    arrowX = -halfL * 0.12;
+    arrowY = rRad * 0.88;
+    nozzleTipX = -halfL * 0.98;
+  } else if (design === 'starwing') {
+    // --- SPACESHIP 2: STARWING JET (Swept Space Fighter) ---
+    const swPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.84),
+      new THREE.Vector2(rRad * 0.56, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.86, -halfL * 0.24),
+      new THREE.Vector2(rRad * 0.84, halfL * 0.28),
+      new THREE.Vector2(rRad * 0.52, halfL * 0.74),
+      new THREE.Vector2(0.001, halfL * 1.05),
+    ];
+    const swGeo = new THREE.LatheGeometry(swPts, 22);
+    swGeo.rotateZ(-Math.PI / 2);
+    const swHull = new THREE.Mesh(swGeo, bodyMat);
+    swHull.scale.set(1, 0.78, 1.06);
+    swHull.castShadow = true;
+    swHull.receiveShadow = true;
+    rocketBodyGroup.add(swHull);
+
+    // Pointed Accent Nose Cone
+    const swNose = new THREE.Mesh(
+      new THREE.ConeGeometry(rRad * 0.46, rLen * 0.22, 16),
+      accentMat
+    );
+    swNose.rotation.z = -Math.PI / 2;
+    swNose.position.set(halfL * 0.86, 0, 0);
+    rocketBodyGroup.add(swNose);
+
+    // Raised Teardrop Glossy Bubble Canopy Cockpit
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(rRad * 0.56, 18, 14), glassMat);
+    canopy.position.set(halfL * 0.18, rRad * 0.46, 0);
+    canopy.scale.set(1.65, 0.72, 0.74);
+    canopy.castShadow = true;
+    rocketBodyGroup.add(canopy);
+
+    const canopyShine = new THREE.Mesh(new THREE.SphereGeometry(rRad * 0.18, 8, 6), shineMat);
+    canopyShine.position.set(halfL * 0.34, rRad * 0.76, rRad * 0.16);
+    canopyShine.scale.set(1.8, 0.42, 0.7);
+    rocketBodyGroup.add(canopyShine);
+
+    // Swept Starfighter Gull Wings + Twin Turbo-Jet Wing Nacelles + Angled V-Tails
+    const fighterWingShape = new THREE.Shape();
+    fighterWingShape.moveTo(halfL * 0.26, 0);
+    fighterWingShape.lineTo(-halfL * 0.18, rRad * 1.18);
+    fighterWingShape.lineTo(-halfL * 0.58, rRad * 1.12);
+    fighterWingShape.lineTo(-halfL * 0.66, 0);
+    fighterWingShape.closePath();
+    const fwGeo = new THREE.ExtrudeGeometry(fighterWingShape, {
+      depth: 0.048,
+      bevelEnabled: true,
+      bevelSize: 0.018,
+      bevelThickness: 0.018,
+    });
+    fwGeo.translate(0, 0, -0.024);
+
+    const vTailShape = new THREE.Shape();
+    vTailShape.moveTo(0, 0);
+    vTailShape.lineTo(-rLen * 0.20, rRad * 0.74);
+    vTailShape.lineTo(-rLen * 0.32, rRad * 0.66);
+    vTailShape.lineTo(-rLen * 0.22, 0);
+    vTailShape.closePath();
+    const vtGeo = new THREE.ExtrudeGeometry(vTailShape, {
+      depth: 0.036,
+      bevelEnabled: true,
+      bevelSize: 0.014,
+      bevelThickness: 0.014,
+    });
+    vtGeo.translate(0, 0, -0.018);
+
+    for (const side of [-1, 1]) {
+      const fWing = new THREE.Mesh(fwGeo, finMat);
+      fWing.rotation.x = (side * Math.PI) / 2;
+      fWing.position.set(0, -rRad * 0.06, side * rRad * 0.42);
+      fWing.castShadow = true;
+      rocketBodyGroup.add(fWing);
+
+      // Wing-root Twin Turbine Nacelle Pods
+      const podZ = side * rRad * 0.88;
+      const nacBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.28, rRad * 0.25, rLen * 0.44, 14),
+        bodyMat
+      );
+      nacBody.rotation.z = -Math.PI / 2;
+      nacBody.position.set(-halfL * 0.24, -rRad * 0.10, podZ);
+      nacBody.castShadow = true;
+      const intakeRing = new THREE.Mesh(
+        new THREE.TorusGeometry(rRad * 0.26, 0.032, 8, 16),
+        nozzleMat
+      );
+      intakeRing.rotation.y = Math.PI / 2;
+      intakeRing.position.set(halfL * 0.20, -rRad * 0.10, podZ);
+      const exhaustBell = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.20, rRad * 0.26, rLen * 0.10, 12),
+        nozzleMat
+      );
+      exhaustBell.rotation.z = -Math.PI / 2;
+      exhaustBell.position.set(-halfL * 0.72, -rRad * 0.10, podZ);
+      rocketBodyGroup.add(nacBody, intakeRing, exhaustBell);
+
+      // Angled V-tail fin
+      const vt = new THREE.Mesh(vtGeo, accentMat);
+      vt.position.set(-halfL * 0.50, rRad * 0.36, side * rRad * 0.36);
+      vt.rotation.x = side * 0.44;
+      vt.castShadow = true;
+      rocketBodyGroup.add(vt);
+    }
+
+    const coreNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.34, rRad * 0.46, rLen * 0.14, 14),
+      nozzleMat
+    );
+    coreNozzle.rotation.z = -Math.PI / 2;
+    coreNozzle.position.set(-halfL * 0.90, 0, 0);
+    rocketBodyGroup.add(coreNozzle);
+
+    arrowX = -halfL * 0.24;
+    arrowY = rRad * 0.92;
+    nozzleTipX = -halfL * 0.98;
+  } else if (design === 'voyager') {
+    // --- SPACESHIP 3: WARP CRUISER (Saucer-Bridge Starship) ---
+    // Wide beveled forward Saucer Primary Hull
+    const saucerMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 1.12, rRad * 1.12, rRad * 0.34, 26),
+      bodyMat
+    );
+    saucerMesh.position.set(halfL * 0.38, rRad * 0.10, 0);
+    saucerMesh.scale.set(1.06, 1, 1.06);
+    saucerMesh.castShadow = true;
+    saucerMesh.receiveShadow = true;
+    rocketBodyGroup.add(saucerMesh);
+
+    const saucerRim = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 1.14, 0.044, 10, 26),
+      accentMat
+    );
+    saucerRim.rotation.x = Math.PI / 2;
+    saucerRim.position.set(halfL * 0.38, rRad * 0.10, 0);
+    rocketBodyGroup.add(saucerRim);
+
+    const bridgeDome = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.40, rRad * 0.58, rRad * 0.26, 18),
+      glassMat
+    );
+    bridgeDome.position.set(halfL * 0.38, rRad * 0.36, 0);
+    rocketBodyGroup.add(bridgeDome);
+
+    // Secondary Cylindrical Engineering Hull + Swept Dorsal Neck
+    const engHull = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.46, rLen * 0.54, 16),
+      bodyMat
+    );
+    engHull.rotation.z = -Math.PI / 2;
+    engHull.position.set(-halfL * 0.36, -rRad * 0.16, 0);
+    engHull.castShadow = true;
+    rocketBodyGroup.add(engHull);
+
+    const deflectorDish = new THREE.Mesh(
+      new THREE.SphereGeometry(rRad * 0.38, 14, 10),
+      accentMat
+    );
+    deflectorDish.position.set(halfL * 0.18, -rRad * 0.16, 0);
+    rocketBodyGroup.add(deflectorDish);
+
+    const neckStrut = new THREE.Mesh(
+      new THREE.BoxGeometry(rLen * 0.24, rRad * 0.42, rRad * 0.30),
+      accentMat
+    );
+    neckStrut.position.set(-halfL * 0.02, rRad * 0.02, 0);
+    neckStrut.rotation.z = 0.28;
+    rocketBodyGroup.add(neckStrut);
+
+    // Twin Parallel Warp Nacelles mounted on Swept Aft Pylons (±Z)
+    for (const side of [-1, 1]) {
+      const pylon = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.16, rRad * 0.72, 0.07),
+        accentMat
+      );
+      pylon.position.set(-halfL * 0.44, rRad * 0.18, side * rRad * 0.62);
+      pylon.rotation.x = side * 0.72;
+      pylon.castShadow = true;
+      rocketBodyGroup.add(pylon);
+
+      const nacZ = side * rRad * 0.94;
+      const nacY = rRad * 0.46;
+      const nacelle = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.22, rRad * 0.22, rLen * 0.56, 14),
+        bodyMat
+      );
+      nacelle.rotation.z = -Math.PI / 2;
+      nacelle.position.set(-halfL * 0.40, nacY, nacZ);
+      nacelle.castShadow = true;
+      const bussard = new THREE.Mesh(
+        new THREE.SphereGeometry(rRad * 0.23, 12, 10),
+        accentMat
+      );
+      bussard.position.set(-halfL * 0.40 + rLen * 0.28, nacY, nacZ);
+      const warpGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.40, rRad * 0.10, rRad * 0.46),
+        glassMat
+      );
+      warpGlow.position.set(-halfL * 0.40, nacY, nacZ);
+      const nacEnd = new THREE.Mesh(
+        new THREE.SphereGeometry(rRad * 0.21, 10, 8),
+        trimMat
+      );
+      nacEnd.position.set(-halfL * 0.40 - rLen * 0.28, nacY, nacZ);
+      rocketBodyGroup.add(nacelle, bussard, warpGlow, nacEnd);
+    }
+
+    const vNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.34, rRad * 0.44, rLen * 0.12, 14),
+      nozzleMat
+    );
+    vNozzle.rotation.z = -Math.PI / 2;
+    vNozzle.position.set(-halfL * 0.90, -rRad * 0.16, 0);
+    rocketBodyGroup.add(vNozzle);
+
+    arrowX = halfL * 0.38;
+    arrowY = rRad * 0.56;
+    nozzleTipX = -halfL * 0.97;
+  } else if (design === 'moonlander') {
+    // --- SPACESHIP 4: LUNAR HOPPER (Gold-Foil Lunar Excursion Shuttle) ---
+    // Upper Octagonal Ascent Module (+X)
+    const ascentHull = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.72, rRad * 0.92, rLen * 0.44, 8),
+      bodyMat
+    );
+    ascentHull.rotation.z = -Math.PI / 2;
+    ascentHull.position.set(halfL * 0.36, 0, 0);
+    ascentHull.castShadow = true;
+    ascentHull.receiveShadow = true;
+    rocketBodyGroup.add(ascentHull);
+
+    // Top Docking Collar Hatch (+X nose)
+    const hatchCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.48, rRad * 0.64, rLen * 0.14, 12),
+      nozzleMat
+    );
+    hatchCollar.rotation.z = -Math.PI / 2;
+    hatchCollar.position.set(halfL * 0.86, 0, 0);
+    const hatchCap = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.44, 0.036, 8, 16),
+      goldMat
+    );
+    hatchCap.rotation.y = Math.PI / 2;
+    hatchCap.position.set(halfL * 0.94, 0, 0);
+    rocketBodyGroup.add(hatchCollar, hatchCap);
+
+    // Panoramic Cockpit Windows on Upper Flanks & Front
+    for (const side of [-1, 1]) {
+      const winHolder = new THREE.Group();
+      winHolder.position.set(halfL * 0.40, rRad * 0.38, side * rRad * 0.68);
+      winHolder.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.50, side * 0.866).normalize()
+      );
+      const wFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.24, 0.055, rRad * 0.52),
+        goldMat
+      );
+      const wPane = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.20, 0.075, rRad * 0.42),
+        glassMat
+      );
+      winHolder.add(wFrame, wPane);
+      rocketBodyGroup.add(winHolder);
+    }
+
+    // Faceted Shiny Gold Thermal-Foil Lower Descent Stage (-X)
+    const descentFoil = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.96, rRad * 0.84, rLen * 0.38, 8),
+      goldMat
+    );
+    descentFoil.rotation.z = -Math.PI / 2;
+    descentFoil.position.set(-halfL * 0.42, 0, 0);
+    descentFoil.castShadow = true;
+    descentFoil.receiveShadow = true;
+    rocketBodyGroup.add(descentFoil);
+
+    // Side RCS Quad Attitude Thruster Pods
+    for (const side of [-1, 1]) {
+      const rcs = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.14, rRad * 0.26, rRad * 0.24),
+        nozzleMat
+      );
+      rcs.position.set(halfL * 0.32, 0, side * rRad * 0.98);
+      rocketBodyGroup.add(rcs);
+    }
+
+    // Quad Splayed Lunar Landing Legs & Round Footpads
+    const strutGeo = new THREE.CylinderGeometry(0.032, 0.038, rLen * 0.34, 8);
+    strutGeo.rotateZ(-Math.PI / 2);
+    const padGeo = new THREE.CylinderGeometry(rRad * 0.22, rRad * 0.25, 0.045, 12);
+    padGeo.rotateZ(-Math.PI / 2);
+
+    for (const ang of [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75]) {
+      const lh = new THREE.Group();
+      lh.rotation.x = ang;
+      const strut = new THREE.Mesh(strutGeo, nozzleMat);
+      strut.position.set(-halfL * 0.68, rRad * 0.94, 0);
+      strut.rotation.z = 0.42;
+      strut.castShadow = true;
+      const foot = new THREE.Mesh(padGeo, goldMat);
+      foot.position.set(-halfL * 0.92, rRad * 1.12, 0);
+      lh.add(strut, foot);
+      rocketBodyGroup.add(lh);
+    }
+
+    const lNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.56, rLen * 0.16, 14),
+      nozzleMat
+    );
+    lNozzle.rotation.z = -Math.PI / 2;
+    lNozzle.position.set(-halfL * 0.88, 0, 0);
+    rocketBodyGroup.add(lNozzle);
+
+    arrowX = halfL * 0.36;
+    arrowY = rRad * 0.96;
+    nozzleTipX = -halfL * 0.97;
+  } else if (design === 'mothership') {
+    // --- SPACESHIP 5: HYPER CARRIER (Twin-Hull Catamaran + Warp Ring) ---
+    // Central Command Bridge Pod
+    const bridgeCore = new THREE.Mesh(
+      new THREE.BoxGeometry(rLen * 0.50, rRad * 0.72, rRad * 0.82),
+      bodyMat
+    );
+    bridgeCore.position.set(-halfL * 0.04, 0, 0);
+    bridgeCore.castShadow = true;
+    rocketBodyGroup.add(bridgeCore);
+
+    const bridgeVisor = new THREE.Mesh(
+      new THREE.BoxGeometry(rLen * 0.24, rRad * 0.42, rRad * 0.66),
+      glassMat
+    );
+    bridgeVisor.position.set(halfL * 0.22, rRad * 0.24, 0);
+    bridgeVisor.rotation.z = -0.35;
+    rocketBodyGroup.add(bridgeVisor);
+
+    // Twin Forward-Jutting Parallel Catamaran Hulls on ±Z + Outer Winglets
+    for (const side of [-1, 1]) {
+      const boomZ = side * rRad * 0.78;
+      const boom = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.82, rRad * 0.64, rRad * 0.56),
+        bodyMat
+      );
+      boom.position.set(halfL * 0.08, -rRad * 0.04, boomZ);
+      boom.castShadow = true;
+      boom.receiveShadow = true;
+      rocketBodyGroup.add(boom);
+
+      const prow = new THREE.Mesh(
+        new THREE.ConeGeometry(rRad * 0.34, rLen * 0.22, 4),
+        accentMat
+      );
+      prow.rotation.z = -Math.PI / 2;
+      prow.rotation.x = Math.PI / 4;
+      prow.position.set(halfL * 0.88, -rRad * 0.04, boomZ);
+      rocketBodyGroup.add(prow);
+
+      // Swept Outer Star-Winglet on each hull
+      const wlet = new THREE.Mesh(
+        new THREE.BoxGeometry(rLen * 0.34, 0.07, rRad * 0.44),
+        finMat
+      );
+      wlet.position.set(-halfL * 0.22, -rRad * 0.08, side * rRad * 1.12);
+      wlet.rotation.y = side * -0.45;
+      wlet.castShadow = true;
+      rocketBodyGroup.add(wlet);
+
+      // Aft Boom Thruster Pod
+      const subBell = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.18, rRad * 0.24, rLen * 0.12, 12),
+        nozzleMat
+      );
+      subBell.rotation.z = -Math.PI / 2;
+      subBell.position.set(-halfL * 0.72, -rRad * 0.04, boomZ);
+      rocketBodyGroup.add(subBell);
+    }
+
+    // Glowing Vertical Hyperdrive Ring at the Stern!
+    const warpOuterRing = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.74, 0.056, 12, 26),
+      accentMat
+    );
+    warpOuterRing.rotation.y = Math.PI / 2;
+    warpOuterRing.position.set(-halfL * 0.68, rRad * 0.26, 0);
+    warpOuterRing.castShadow = true;
+
+    const warpInnerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.62, 0.044, 10, 26),
+      glowOrbMat
+    );
+    warpInnerRing.rotation.y = Math.PI / 2;
+    warpInnerRing.position.set(-halfL * 0.68, rRad * 0.26, 0);
+    rocketBodyGroup.add(warpOuterRing, warpInnerRing);
+
+    const mNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.34, rRad * 0.46, rLen * 0.14, 14),
+      nozzleMat
+    );
+    mNozzle.rotation.z = -Math.PI / 2;
+    mNozzle.position.set(-halfL * 0.86, 0, 0);
+    rocketBodyGroup.add(mNozzle);
+
+    arrowX = -halfL * 0.04;
+    arrowY = rRad * 0.46;
+    nozzleTipX = -halfL * 0.94;
   } else {
     // --- DESIGN 1 (DEFAULT): CANDY TORPEDO (Reference Style) ---
     const lathePts: THREE.Vector2[] = [

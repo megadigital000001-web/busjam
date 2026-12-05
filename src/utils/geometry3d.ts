@@ -457,15 +457,18 @@ export function createInitialSlots3D(): Slot[] {
   }));
 }
 
-// 3 Launch Pads positioned cleanly below the 7 boarding cradles
-export function createInitialLaunchPads3D(): Array<{
+// 3 Launch Pads positioned cleanly at the active background's circular launch bays
+export function createInitialLaunchPads3D(
+  customCoords?: ReadonlyArray<{ x: number; z: number }>
+): Array<{
   index: number;
   x: number;
   z: number;
   vehicleId: string | null;
 }> {
-  return LAUNCH_PADS_3D.map((p) => ({
-    index: p.index,
+  const source = customCoords && customCoords.length === 3 ? customCoords : LAUNCH_PADS_3D;
+  return source.map((p, index) => ({
+    index,
     x: p.x,
     z: p.z,
     vehicleId: null,

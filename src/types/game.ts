@@ -14,26 +14,39 @@ export type RocketDesignId =
   | 'twinjet'
   | 'shark'
   | 'saucer'
-  | 'starwand';
+  | 'starwand'
+  | 'orbiter'
+  | 'starwing'
+  | 'voyager'
+  | 'moonlander'
+  | 'mothership';
+
+export type CraftCategory = 'rocket' | 'spaceship';
 
 export interface RocketDesignSpec {
   id: RocketDesignId;
+  category: CraftCategory;
   name: string;
   tagline: string;
   spriteIndex: number;
 }
 
 export const ROCKET_DESIGNS: RocketDesignSpec[] = [
-  { id: 'candy', name: 'Candy', tagline: 'Riveted porthole & crescent fins', spriteIndex: 0 },
-  { id: 'bubble', name: 'Bubble Pod', tagline: 'Crystal cockpit dome & triple jets', spriteIndex: 1 },
-  { id: 'retro', name: 'Retro Star', tagline: 'Antenna tip & glowing tripod pods', spriteIndex: 2 },
-  { id: 'shuttle', name: 'Shuttle', tagline: 'Delta wings & twin side boosters', spriteIndex: 3 },
-  { id: 'kitty', name: 'Kitty Pod', tagline: 'Cat-ear fins & wide visor glass', spriteIndex: 4 },
-  { id: 'crown', name: 'Royal Crown', tagline: 'Golden crown & jewel gem window', spriteIndex: 5 },
-  { id: 'twinjet', name: 'Twin Jet', tagline: 'Outrigger wing jets & bubble canopy', spriteIndex: 6 },
-  { id: 'shark', name: 'Shark Fin', tagline: 'Curved shark crest & striped tail', spriteIndex: 7 },
-  { id: 'saucer', name: 'UFO Saucer', tagline: 'Neon saucer ring & tripod boosters', spriteIndex: 8 },
-  { id: 'starwand', name: 'Star Crest', tagline: 'Star-tipped wings & crystal nose', spriteIndex: 9 },
+  { id: 'candy', category: 'rocket', name: 'Candy', tagline: 'Riveted porthole & crescent fins', spriteIndex: 0 },
+  { id: 'bubble', category: 'rocket', name: 'Bubble Pod', tagline: 'Crystal cockpit dome & triple jets', spriteIndex: 1 },
+  { id: 'retro', category: 'rocket', name: 'Retro Star', tagline: 'Antenna tip & glowing tripod pods', spriteIndex: 2 },
+  { id: 'shuttle', category: 'rocket', name: 'Shuttle', tagline: 'Delta wings & twin side boosters', spriteIndex: 3 },
+  { id: 'kitty', category: 'rocket', name: 'Kitty Pod', tagline: 'Cat-ear fins & wide visor glass', spriteIndex: 4 },
+  { id: 'crown', category: 'rocket', name: 'Royal Crown', tagline: 'Golden crown & jewel gem window', spriteIndex: 5 },
+  { id: 'twinjet', category: 'rocket', name: 'Twin Jet', tagline: 'Outrigger wing jets & bubble canopy', spriteIndex: 6 },
+  { id: 'shark', category: 'rocket', name: 'Shark Fin', tagline: 'Curved shark crest & striped tail', spriteIndex: 7 },
+  { id: 'saucer', category: 'rocket', name: 'UFO Saucer', tagline: 'Neon saucer ring & tripod boosters', spriteIndex: 8 },
+  { id: 'starwand', category: 'rocket', name: 'Star Crest', tagline: 'Star-tipped wings & crystal nose', spriteIndex: 9 },
+  { id: 'orbiter', category: 'spaceship', name: 'Astro Orbiter', tagline: 'Delta-wing space shuttle & triple engines', spriteIndex: 10 },
+  { id: 'starwing', category: 'spaceship', name: 'Starwing Jet', tagline: 'Swept fighter wings & twin turbines', spriteIndex: 11 },
+  { id: 'voyager', category: 'spaceship', name: 'Warp Cruiser', tagline: 'Saucer bridge & twin warp nacelles', spriteIndex: 12 },
+  { id: 'moonlander', category: 'spaceship', name: 'Lunar Hopper', tagline: 'Gold foil descent hull & landing skids', spriteIndex: 13 },
+  { id: 'mothership', category: 'spaceship', name: 'Hyper Carrier', tagline: 'Twin catamaran prows & warp ring', spriteIndex: 14 },
 ];
 
 export interface ColorPalette {

@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   BusColor,
   COLOR_PALETTES,
+  CraftCategory,
   ROCKET_DESIGNS,
   RocketDesignId,
   Vehicle,
@@ -35,6 +36,9 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
   onApplyDesign,
   onClose,
 }) => {
+  const initialCategory: CraftCategory =
+    ROCKET_DESIGNS.find((d) => d.id === activeDesign)?.category ?? 'rocket';
+  const [activeCategory, setActiveCategory] = useState<CraftCategory>(initialCategory);
   const [previewDesign, setPreviewDesign] = useState<RocketDesignId>(activeDesign);
   const [previewColor, setPreviewColor] = useState<BusColor>('cyan');
   const [spritesReady, setSpritesReady] = useState<boolean>(() =>
@@ -170,7 +174,12 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
       sceneStateRef.current.dragging = false;
     };
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+    };
+
     const dom = renderer.domElement;
+    dom.addEventListener('webglcontextlost', onContextLost);
     dom.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -298,6 +307,7 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
 
     return () => {
       cancelAnimationFrame(animId);
+      dom.removeEventListener('webglcontextlost', onContextLost);
       dom.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -352,6 +362,19 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
   }, [previewDesign, previewColor]);
 
   const activeSpec = ROCKET_DESIGNS.find((d) => d.id === previewDesign) ?? ROCKET_DESIGNS[0];
+  const visibleDesigns = ROCKET_DESIGNS.filter((d) => d.category === activeCategory);
+
+  const handleCategorySwitch = (cat: CraftCategory) => {
+    if (cat === activeCategory) return;
+    sound.playTapBus();
+    setActiveCategory(cat);
+    sceneStateRef.current.launching = false;
+    setLaunchPhase('idle');
+    if (activeSpec.category !== cat) {
+      const firstMatch = ROCKET_DESIGNS.find((d) => d.category === cat);
+      if (firstMatch) setPreviewDesign(firstMatch.id);
+    }
+  };
 
   const triggerTestLaunch = () => {
     const st = sceneStateRef.current;
@@ -369,9 +392,9 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
         <div className="flex items-center justify-between mb-2">
           <div>
             <h2 className="font-display font-bold text-lg text-[#FEF08A] leading-tight">
-              Rocket Test Lab
+              Hangar Test Lab
             </h2>
-            <p className="text-[11px] font-semibold text-sky-200/90 leading-tight">
+            <p className="text-[11px] font-semibold text-sky-200/90 leading-tight truncate max-w-[260px]">
               {activeSpec.name} · {activeSpec.tagline}
             </p>
           </div>
@@ -381,7 +404,7 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
               sound.playTapBus();
               onClose();
             }}
-            aria-label="Close Rocket Test Lab"
+            aria-label="Close Hangar Test Lab"
             className="w-9 h-9 cursor-pointer active:scale-90 transition-transform shrink-0"
           >
             <img
@@ -394,21 +417,47 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
         </div>
 
         {/* Interactive 3D Hangar Turntable & Launch Pad Test Stage */}
-        <div className="relative w-full h-[188px] rounded-2xl overflow-hidden bg-[radial-gradient(circle_at_50%_38%,#1E4E8C_0%,#0B2242_72%,#061428_100%)] border-2 border-sky-400/35 shadow-inner mb-2.5">
+        <div className="relative w-full h-[178px] rounded-2xl overflow-hidden bg-[radial-gradient(circle_at_50%_38%,#1E4E8C_0%,#0B2242_72%,#061428_100%)] border-2 border-sky-400/35 shadow-inner mb-2">
           <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-          <div className="pointer-events-none absolute top-2 left-2.5 px-2.5 py-0.5 rounded-full bg-slate-950/60 border border-white/15 text-[10px] font-bold tracking-wide text-sky-200">
-            3D PREVIEW · DRAG TO SPIN
+          <div className="pointer-events-none absolute top-2 left-2.5 text-[10px] font-bold tracking-wide text-sky-200/90 drop-shadow">
+            3D View · Drag to Spin
           </div>
           {previewDesign === activeDesign && (
-            <div className="pointer-events-none absolute top-2 right-2.5 px-2.5 py-0.5 rounded-full bg-emerald-500/90 border border-white/40 text-[10px] font-bold text-white shadow">
-              ACTIVE IN GAME
+            <div className="pointer-events-none absolute top-2 right-2.5 text-[10px] font-bold text-emerald-300 drop-shadow">
+              Active in Game
             </div>
           )}
         </div>
 
-        {/* Color Swatches to Test Any Design in All 5 Game Colors */}
-        <div className="flex items-center justify-between gap-2 mb-2.5 px-1">
-          <span className="text-[11px] font-bold text-sky-200 uppercase tracking-wider">
+        {/* Segmented Category Tabs: Rockets (10) vs Spaceships & Shuttles (5) */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950/55 border border-white/15 mb-2">
+          <button
+            type="button"
+            onClick={() => handleCategorySwitch('rocket')}
+            className={`py-1.5 rounded-lg font-display font-bold text-xs transition-colors cursor-pointer whitespace-nowrap ${
+              activeCategory === 'rocket'
+                ? 'bg-sky-500 text-white shadow'
+                : 'text-sky-200/80 hover:text-white'
+            }`}
+          >
+            Rockets (10)
+          </button>
+          <button
+            type="button"
+            onClick={() => handleCategorySwitch('spaceship')}
+            className={`py-1.5 rounded-lg font-display font-bold text-xs transition-colors cursor-pointer whitespace-nowrap ${
+              activeCategory === 'spaceship'
+                ? 'bg-amber-400 text-slate-950 shadow'
+                : 'text-sky-200/80 hover:text-white'
+            }`}
+          >
+            Spaceships & Shuttles (5)
+          </button>
+        </div>
+
+        {/* Color Swatches to Test Any Craft in All 5 Game Colors */}
+        <div className="flex items-center justify-between gap-2 mb-2 px-1">
+          <span className="text-[11px] font-bold text-sky-200 tracking-wide">
             Test Color
           </span>
           <div className="flex items-center gap-2">
@@ -424,7 +473,7 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
                     setPreviewColor(col);
                   }}
                   aria-label={`Test ${pal.label} color`}
-                  className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                  className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
                     selected
                       ? 'scale-115 border-[#FACC15] shadow-[0_0_10px_rgba(250,204,21,0.85)]'
                       : 'border-white/60 hover:scale-105'
@@ -436,9 +485,9 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
           </div>
         </div>
 
-        {/* 10 Cute Rocket Design Cards (5x2 grid) */}
-        <div className="grid grid-cols-5 gap-1.5 mb-3">
-          {ROCKET_DESIGNS.map((spec) => {
+        {/* Design Grid (10 Rockets in 5x2 OR 5 Spaceships/Shuttles in 5x1) */}
+        <div className="grid grid-cols-5 gap-1.5 mb-2.5">
+          {visibleDesigns.map((spec) => {
             const isSelected = spec.id === previewDesign;
             const isEquipped = spec.id === activeDesign;
             const thumbUrl = spritesReady ? getDesignSpriteUrl(spec.id) : null;
@@ -461,7 +510,11 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
                 {isEquipped && (
                   <span className="absolute -top-1.5 -right-1 w-3.5 h-3.5 rounded-full bg-emerald-400 border border-white shadow" />
                 )}
-                <div className="w-9 h-11 flex items-center justify-center">
+                <div
+                  className={`flex items-center justify-center ${
+                    activeCategory === 'spaceship' ? 'w-11 h-12' : 'w-9 h-10'
+                  }`}
+                >
                   {thumbUrl ? (
                     <img
                       src={thumbUrl}
@@ -471,7 +524,7 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
                       className="w-full h-full object-contain drop-shadow"
                     />
                   ) : (
-                    <div className="w-6 h-8 rounded-full bg-sky-400/30 animate-pulse" />
+                    <div className="w-7 h-8 rounded-lg bg-sky-400/30" />
                   )}
                 </div>
                 <span className="text-[9px] font-display font-bold text-white leading-tight text-center mt-0.5 truncate w-full">
@@ -482,7 +535,7 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
           })}
         </div>
 
-        {/* Action Buttons: Test Blast-Off + Select & Apply */}
+        {/* Action Buttons: Test Blast-Off + Use Craft */}
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
@@ -496,7 +549,7 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
               draggable={false}
               className="pointer-events-none absolute inset-0 w-full h-full object-fill drop-shadow"
             />
-            <span className="relative z-10 font-display font-bold text-white tracking-wide game-btn-text text-[15px] -mt-0.5">
+            <span className="relative z-10 font-display font-bold text-white tracking-wide game-btn-text text-[15px] -mt-0.5 whitespace-nowrap">
               {launchPhase === 'running' ? 'Launching...' : 'Test Launch'}
             </span>
           </button>
@@ -516,8 +569,8 @@ export const RocketTestModal: React.FC<RocketTestModalProps> = ({
               draggable={false}
               className="pointer-events-none absolute inset-0 w-full h-full object-fill drop-shadow"
             />
-            <span className="relative z-10 font-display font-bold text-white tracking-wide game-btn-text text-[15px] -mt-0.5">
-              Use Rocket
+            <span className="relative z-10 font-display font-bold text-white tracking-wide game-btn-text text-[15px] -mt-0.5 whitespace-nowrap">
+              {activeCategory === 'spaceship' ? 'Use Ship' : 'Use Rocket'}
             </span>
           </button>
         </div>

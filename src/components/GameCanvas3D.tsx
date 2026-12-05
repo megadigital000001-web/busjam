@@ -57,6 +57,8 @@ interface GameCanvas3DProps {
   levelData: LevelData;
   status: GameStatus;
   rocketDesign: RocketDesignId;
+  hasDedicatedLaunchDeck: boolean;
+  launchPadCoords: ReadonlyArray<{ x: number; z: number }>;
   airliftMode: boolean;
   onCancelAirlift: () => void;
   onAirliftUsed: () => void;
@@ -79,6 +81,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       levelData,
       status,
       rocketDesign,
+      hasDedicatedLaunchDeck,
+      launchPadCoords,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -118,7 +122,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     }>({
       vehicles: [],
       slots: createInitialSlots3D(),
-      launchPads: createInitialLaunchPads3D(),
+      launchPads: createInitialLaunchPads3D(launchPadCoords),
       passengers: [],
       ringGrid: Array.from({ length: RING_ROWS }, () => Array(RING_COLS).fill(null)),
       ringPhase: 0,
@@ -141,6 +145,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     const propsRef = useRef({
       status,
       rocketDesign,
+      hasDedicatedLaunchDeck,
+      launchPadCoords,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -153,6 +159,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     propsRef.current = {
       status,
       rocketDesign,
+      hasDedicatedLaunchDeck,
+      launchPadCoords,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -161,6 +169,50 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       onWin,
       onLose,
       onToast,
+    };
+
+    const applyLaunchPadLayout = (
+      coords: ReadonlyArray<{ x: number; z: number }>,
+      dedicatedDeck: boolean
+    ) => {
+      const sim = simRef.current;
+      for (let i = 0; i < sim.launchPads.length; i++) {
+        const c = coords[i];
+        if (!c) continue;
+        sim.launchPads[i].x = c.x;
+        sim.launchPads[i].z = c.z;
+      }
+
+      if (sim.envHandles) {
+        sim.envHandles.launchZoneApronGroup.visible = !dedicatedDeck;
+        for (const padHandle of sim.envHandles.launchPads) {
+          const c = coords[padHandle.index];
+          if (c) {
+            padHandle.group.position.set(c.x, 0.03, c.z);
+          }
+          padHandle.plinthMesh.visible = !dedicatedDeck;
+          padHandle.deckDisc.visible = !dedicatedDeck;
+          padHandle.ringMesh.position.y = dedicatedDeck ? 0.025 : 0.14;
+          const ringScale = dedicatedDeck ? 1.22 : 1.0;
+          padHandle.ringMesh.scale.set(ringScale, ringScale, 1);
+        }
+      }
+
+      for (const v of sim.vehicles) {
+        if (v.padIndex === null || v.padIndex === undefined) continue;
+        const pad = sim.launchPads[v.padIndex];
+        if (!pad) continue;
+        if (v.state === 'erecting' || v.state === 'igniting' || v.state === 'launching') {
+          v.x = pad.x;
+          v.z = pad.z;
+        } else if (v.state === 'taxi_to_pad' && v.exitPath.length >= 2) {
+          const start = v.exitPath[0];
+          const dx = pad.x - start.x;
+          const stepSign = Math.abs(dx) < 0.05 ? 1 : Math.sign(dx);
+          v.exitPath[v.exitPath.length - 2] = { x: pad.x - stepSign * 0.45, z: pad.z };
+          v.exitPath[v.exitPath.length - 1] = { x: pad.x, z: pad.z };
+        }
+      }
     };
 
     const syncLevelToScene = (data: LevelData) => {
@@ -186,7 +238,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         launchY: 0.12,
       }));
       const slots = createInitialSlots3D();
-      const launchPads = createInitialLaunchPads3D();
+      const launchPads = createInitialLaunchPads3D(propsRef.current.launchPadCoords);
 
       if (sim.envHandles) {
         updateRoadTexture(sim.envHandles.roadTex, roadShapeId);
@@ -259,6 +311,10 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       sim.vehicles = vehicles;
       sim.slots = slots;
       sim.launchPads = launchPads;
+      applyLaunchPadLayout(
+        propsRef.current.launchPadCoords,
+        propsRef.current.hasDedicatedLaunchDeck
+      );
       sim.passengers = passengers;
       sim.ringGrid = Array.from({ length: RING_ROWS }, () => Array(RING_COLS).fill(null));
       sim.ringPhase = 0;
@@ -307,6 +363,10 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         root.add(handle.group);
       }
     }, [rocketDesign]);
+
+    useEffect(() => {
+      applyLaunchPadLayout(launchPadCoords, hasDedicatedLaunchDeck);
+    }, [launchPadCoords, hasDedicatedLaunchDeck]);
 
     useEffect(() => {
       const container = mountRef.current;
@@ -397,6 +457,10 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         renderer.capabilities.getMaxAnisotropy()
       );
       simRef.current.envHandles = envHandles;
+      applyLaunchPadLayout(
+        propsRef.current.launchPadCoords,
+        propsRef.current.hasDedicatedLaunchDeck
+      );
 
       const vehicleGroupRoot = new THREE.Group();
       scene.add(vehicleGroupRoot);
@@ -911,7 +975,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                   }
                 }
                 padHandle.holoSprite.visible = occupant.state !== 'launching';
-                padHandle.holoSprite.position.y = 1.76 + Math.sin(sim.time * 4.5 + padHandle.index) * 0.05;
+                padHandle.holoSprite.position.y = 1.68 + Math.sin(sim.time * 4.5 + padHandle.index) * 0.05;
 
                 if (occupant.state === 'igniting' || occupant.state === 'launching') {
                   padHandle.ringMat.color.setHex(0xf97316);

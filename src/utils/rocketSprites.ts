@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import rocketFleetSheetUrl from '../assets/images/rockets_glossy_fleet_1796464736489.jpg';
 import fiveCuteRocketsUrl from '../assets/images/five_cute_rockets_1796465292247.jpg';
 import fiveMoreRocketsUrl from '../assets/images/five_more_rockets_1796466376926.jpg';
+import fiveSpaceshipsUrl from '../assets/images/five_spaceships_shuttles_1796467028124.jpg';
 import rocketFlameSheetUrl from '../assets/images/plasma_flame_sheet_1796464735268.jpg';
 import rocketSmokeSheetUrl from '../assets/images/rocket_smoke_sheet_1796462236021.jpg';
 import { BusColor, RocketDesignId } from '../types/game';
@@ -9,6 +10,7 @@ import { BusColor, RocketDesignId } from '../types/game';
 const FLEET_COLOR_ORDER: BusColor[] = ['green', 'cyan', 'white', 'orange', 'yellow'];
 const DESIGN_ORDER_BATCH_1: RocketDesignId[] = ['candy', 'bubble', 'retro', 'shuttle', 'kitty'];
 const DESIGN_ORDER_BATCH_2: RocketDesignId[] = ['crown', 'twinjet', 'shark', 'saucer', 'starwand'];
+const DESIGN_ORDER_BATCH_3: RocketDesignId[] = ['orbiter', 'starwing', 'voyager', 'moonlander', 'mothership'];
 
 let rocketCanvases: Record<BusColor, HTMLCanvasElement> | null = null;
 let rocketDataUrls: Partial<Record<BusColor, string>> = {};
@@ -226,27 +228,37 @@ export function getRocketSpriteUrl(color: BusColor): string | null {
 function sliceFiveColumnSheet(
   img: HTMLImageElement,
   order: RocketDesignId[],
-  urls: Partial<Record<RocketDesignId, string>>
+  urls: Partial<Record<RocketDesignId, string>>,
+  topFrac = 0.14,
+  heightFrac = 0.72
 ) {
   const w = img.naturalWidth || 1376;
   const h = img.naturalHeight || 768;
   const colW = w / 5;
-  const outW = 192;
-  const outH = 240;
+  const outW = 220;
+  const outH = 220;
 
   order.forEach((designId, idx) => {
+    const sx = colW * idx + colW * 0.008;
+    const sw = colW * 0.984;
+    const sy = h * topFrac;
+    const sh = h * heightFrac;
+
+    // Preserve exact aspect ratio of each craft while keying pitch-black edges
     const c = document.createElement('canvas');
     c.width = outW;
     c.height = outH;
     const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, outW, outH);
 
-    const sx = colW * idx + colW * 0.01;
-    const sw = colW * 0.98;
-    const sy = h * 0.14;
-    const sh = h * 0.72;
+    const scale = Math.min((outW * 0.94) / sw, (outH * 0.94) / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    const dx = (outW - dw) * 0.5;
+    const dy = (outH - dh) * 0.5;
 
-    ctx.clearRect(0, 0, outW, outH);
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
     floodFillKeyDarkBackground(ctx, outW, outH);
     urls[designId] = c.toDataURL('image/png');
   });
@@ -263,7 +275,7 @@ export function ensureDesignShowcaseSprites(onReady?: () => void): boolean {
 
   const checkDone = () => {
     loadedCount++;
-    if (loadedCount < 2) return;
+    if (loadedCount < 3) return;
     designDataUrls = urls;
     const listeners = designListeners;
     designListeners = [];
@@ -272,17 +284,24 @@ export function ensureDesignShowcaseSprites(onReady?: () => void): boolean {
 
   const img1 = new Image();
   img1.onload = () => {
-    sliceFiveColumnSheet(img1, DESIGN_ORDER_BATCH_1, urls);
+    sliceFiveColumnSheet(img1, DESIGN_ORDER_BATCH_1, urls, 0.14, 0.72);
     checkDone();
   };
   img1.src = fiveCuteRocketsUrl;
 
   const img2 = new Image();
   img2.onload = () => {
-    sliceFiveColumnSheet(img2, DESIGN_ORDER_BATCH_2, urls);
+    sliceFiveColumnSheet(img2, DESIGN_ORDER_BATCH_2, urls, 0.14, 0.72);
     checkDone();
   };
   img2.src = fiveMoreRocketsUrl;
+
+  const img3 = new Image();
+  img3.onload = () => {
+    sliceFiveColumnSheet(img3, DESIGN_ORDER_BATCH_3, urls, 0.20, 0.60);
+    checkDone();
+  };
+  img3.src = fiveSpaceshipsUrl;
 
   return false;
 }

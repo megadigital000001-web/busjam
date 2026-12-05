@@ -1,9 +1,11 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Rocket, X } from 'lucide-react';
+import { Image as ImageIcon, Rocket, X } from 'lucide-react';
+import { BackgroundModal } from './components/BackgroundModal';
 import { AirliftIcon, ShuffleIcon, SortQueueIcon } from './components/BoosterIcons';
 import { GameCanvas3D, GameCanvasHandle } from './components/GameCanvas3D';
 import { RocketTestModal } from './components/RocketTestModal';
 import { BoosterType, GameStatus, ROCKET_DESIGNS, RocketDesignId } from './types/game';
+import { ALL_BACKGROUNDS, BackgroundId, getBackgroundById } from './utils/backgrounds';
 import { generateLevel } from './utils/levels';
 import { getPatternForLevel } from './utils/patterns';
 import { getRoadShapeForLevel } from './utils/roadShapes';
@@ -83,9 +85,21 @@ export default function App() {
     return 'candy';
   });
   const [showRocketTest, setShowRocketTest] = useState<boolean>(false);
+  const [backgroundId, setBackgroundId] = useState<BackgroundId>(() => {
+    try {
+      const saved = localStorage.getItem('frost_background_id') as BackgroundId | null;
+      if (saved && ALL_BACKGROUNDS.some((b) => b.id === saved)) return saved;
+    } catch {
+      // Ignore storage failures
+    }
+    return 'tropical';
+  });
+  const [showBackgroundModal, setShowBackgroundModal] = useState<boolean>(false);
   const [showCoinModal, setShowCoinModal] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const activeBg = useMemo(() => getBackgroundById(backgroundId), [backgroundId]);
 
   const triggerHaptic = useCallback(
     (ms = 14) => {
@@ -250,16 +264,23 @@ export default function App() {
       : 0;
 
   return (
-    <div className="w-full h-dvh bg-gradient-to-b from-[#071E36] via-[#0E3358] to-[#081F38] flex items-center justify-center overflow-hidden relative">
-      {/* Subtle ambient winter background glow on desktop */}
-      <div className="pointer-events-none absolute inset-0 opacity-30 bg-[radial-gradient(circle_at_50%_20%,#38BDF8,transparent_60%)]" />
+    <div
+      className={`w-full h-dvh bg-gradient-to-b ${activeBg.frameGradient} flex items-center justify-center overflow-hidden relative transition-colors duration-500`}
+    >
+      {/* Subtle ambient background glow on desktop */}
+      <div
+        className="pointer-events-none absolute inset-0 opacity-30"
+        style={{
+          background: `radial-gradient(circle at 50% 20%, ${activeBg.glowColor}, transparent 60%)`,
+        }}
+      />
 
       {/* Mobile Portrait 9:16 Game Frame */}
       <div className="relative w-full h-full sm:w-auto sm:h-[min(96dvh,860px)] sm:aspect-[9/16] sm:rounded-[28px] sm:border-[4px] sm:border-white/25 sm:shadow-[0_24px_70px_rgba(0,0,0,0.65)] overflow-hidden bg-[#0B7EE6]">
-        {/* Full-bleed Illustrated Winter Canal & Unified Courtyard Backdrop Layer */}
+        {/* Full-bleed Illustrated Launchport Backdrop Layer */}
         <img
-          src="/src/assets/images/winter_canal_backdrop_v2.jpg"
-          alt=""
+          src={activeBg.imageUrl}
+          alt={activeBg.name}
           referrerPolicy="no-referrer"
           className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center select-none"
         />
@@ -270,6 +291,8 @@ export default function App() {
           levelData={levelData}
           status={status}
           rocketDesign={rocketDesign}
+          hasDedicatedLaunchDeck={activeBg.hasDedicatedLaunchDeck}
+          launchPadCoords={activeBg.launchPads}
           airliftMode={airliftMode}
           onCancelAirlift={() => setAirliftMode(false)}
           onAirliftUsed={handleAirliftUsed}
@@ -281,7 +304,7 @@ export default function App() {
         />
 
         {/* TOP HUD OVERLAY */}
-        <div className="pointer-events-none absolute top-0 left-0 right-0 px-3 pt-2.5 flex items-center justify-between gap-2 z-10">
+        <div className="pointer-events-none absolute top-0 left-0 right-0 px-2.5 pt-2.5 flex items-center justify-between gap-1.5 z-10">
           {/* Top Left: White Pill Coin Counter + Gold Coin + Green Plus Sprite */}
           <div className="pointer-events-auto relative flex items-center h-10 pl-3 pr-2 shrink-0">
             {/* White glossy pill sprite */}
@@ -334,12 +357,12 @@ export default function App() {
                 triggerHaptic(12);
                 setStatus('PAUSED');
               }}
-              className="w-[126px] h-[52px]"
-              textClassName="text-[18px]"
+              className="w-[112px] h-[50px]"
+              textClassName="text-[17px]"
               ariaLabel={`Level ${levelNumber} options`}
             />
             {/* Subtle Progress Line tucked neatly underneath */}
-            <div className="pointer-events-none mt-0.5 w-24 h-1.5 rounded-full bg-slate-950/35 border border-white/25 overflow-hidden">
+            <div className="pointer-events-none mt-0.5 w-20 h-1.5 rounded-full bg-slate-950/35 border border-white/25 overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-[#4ADE80] to-[#22D3EE] transition-all duration-200"
                 style={{ width: `${progressPct}%` }}
@@ -347,8 +370,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Top Right: Rocket Test Lab Button + Glossy Settings / Pause Gear Button */}
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {/* Top Right: Hangar (15), Worlds (5), and Settings Gear */}
+          <div className="pointer-events-auto flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -356,9 +379,9 @@ export default function App() {
                 triggerHaptic(12);
                 setShowRocketTest(true);
               }}
-              aria-label="Open Rocket Test Mode"
-              title="Test & Select 10 Rocket Designs"
-              className="relative w-10 h-10 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform"
+              aria-label="Open Rocket & Spaceship Test Mode"
+              title="Test & Select 15 Rockets & Spaceships"
+              className="relative w-9 h-9 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform"
             >
               <img
                 src="/assets/ui/booster_frame.png"
@@ -367,9 +390,33 @@ export default function App() {
                 draggable={false}
                 className="pointer-events-none absolute inset-0 w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(15,23,42,0.4)]"
               />
-              <Rocket className="relative z-10 w-5 h-5 text-[#0B5EC7] drop-shadow-sm" />
+              <Rocket className="relative z-10 w-4.5 h-4.5 text-[#0B5EC7] drop-shadow-sm" />
               <span className="absolute -bottom-0.5 -right-0.5 z-20 px-1 rounded-full bg-amber-400 border border-white text-[8px] font-display font-extrabold text-slate-900 leading-tight shadow">
-                10
+                15
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.playTapBus();
+                triggerHaptic(12);
+                setShowBackgroundModal(true);
+              }}
+              aria-label="Choose Launchport Background"
+              title="Preview & Select 5 Launchport Backgrounds"
+              className="relative w-9 h-9 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform"
+            >
+              <img
+                src="/assets/ui/booster_frame.png"
+                alt=""
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="pointer-events-none absolute inset-0 w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(15,23,42,0.4)]"
+              />
+              <ImageIcon className="relative z-10 w-4.5 h-4.5 text-[#0B5EC7] drop-shadow-sm" />
+              <span className="absolute -bottom-0.5 -right-0.5 z-20 px-1 rounded-full bg-emerald-400 border border-white text-[8px] font-display font-extrabold text-slate-950 leading-tight shadow">
+                5
               </span>
             </button>
 
@@ -381,7 +428,7 @@ export default function App() {
                 setStatus((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'));
               }}
               aria-label="Settings and pause"
-              className="w-11 h-11 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform shrink-0"
+              className="w-10 h-10 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform shrink-0"
             >
               <img
                 src="/assets/ui/icon_settings.png"
@@ -597,18 +644,29 @@ export default function App() {
                 />
               </div>
 
-              {/* Open 10-Design Rocket Test Mode */}
-              <div className="mb-3">
+              {/* Open 15-Design Rocket & Spaceship Test Mode + 5 Backgrounds Picker */}
+              <div className="grid grid-cols-2 gap-2 mb-3">
                 <SpriteButton
                   sprite="blue"
-                  label="10 Rockets · Test Mode"
+                  label="15 Rockets/Ships"
                   onClick={() => {
                     sound.playTapBus();
                     setStatus('PLAYING');
                     setShowRocketTest(true);
                   }}
                   className="w-full h-[46px]"
-                  textClassName="text-[15px]"
+                  textClassName="text-[13px]"
+                />
+                <SpriteButton
+                  sprite="blue"
+                  label="5 Worlds"
+                  onClick={() => {
+                    sound.playTapBus();
+                    setStatus('PLAYING');
+                    setShowBackgroundModal(true);
+                  }}
+                  className="w-full h-[46px]"
+                  textClassName="text-[13px]"
                 />
               </div>
 
@@ -801,7 +859,7 @@ export default function App() {
           </div>
         )}
 
-        {/* INTERACTIVE 10-DESIGN ROCKET TEST LAB */}
+        {/* INTERACTIVE 15-DESIGN ROCKET & SPACESHIP TEST LAB */}
         {showRocketTest && (
           <RocketTestModal
             activeDesign={rocketDesign}
@@ -814,9 +872,28 @@ export default function App() {
               }
               setShowRocketTest(false);
               const spec = ROCKET_DESIGNS.find((d) => d.id === design);
-              showToast(`${spec?.name ?? design} rocket selected!`);
+              showToast(`${spec?.name ?? design} selected!`);
             }}
             onClose={() => setShowRocketTest(false)}
+          />
+        )}
+
+        {/* 5 LAUNCHPORT BACKGROUNDS PICKER */}
+        {showBackgroundModal && (
+          <BackgroundModal
+            activeBackground={backgroundId}
+            onApplyBackground={(bgId) => {
+              setBackgroundId(bgId);
+              try {
+                localStorage.setItem('frost_background_id', bgId);
+              } catch {
+                // Ignore storage failures
+              }
+              setShowBackgroundModal(false);
+              const spec = getBackgroundById(bgId);
+              showToast(`${spec.name} background active!`);
+            }}
+            onClose={() => setShowBackgroundModal(false)}
           />
         )}
       </div>
