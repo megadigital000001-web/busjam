@@ -8,8 +8,6 @@ import {
   getOverpassLiftAtFrac,
   getRingPosition3D,
   getRoadGeometryForShape3D,
-  LAUNCH_PAD_Z,
-  LAUNCH_PADS_3D,
   ROAD_PLANE_H,
   ROAD_PLANE_W,
   ROAD_Z_BOTTOM,
@@ -21,7 +19,6 @@ import {
 import { getRoadShapeById, RoadShapeId } from './roadShapes';
 import {
   createFlameSpriteSheetTexture,
-  createRocketBadgeTexture,
   createSmokeSpriteSheetTexture,
   ensureRocketFleetSprites,
   setGridSpriteFrame,
@@ -765,26 +762,24 @@ function createBadgeSignTexture(
 
 
 
-export interface LaunchPadHandle {
+export interface SlotPadHandle {
   index: number;
   group: THREE.Group;
-  plinthMesh: THREE.Mesh;
-  deckDisc: THREE.Mesh;
+  rimMesh: THREE.Mesh;
+  bayPadMesh: THREE.Mesh;
   ringMesh: THREE.Mesh;
   ringMat: THREE.MeshStandardMaterial;
   beaconMat: THREE.MeshStandardMaterial;
   clampArm: THREE.Group;
-  holoSprite: THREE.Mesh;
-  holoTextures: Map<BusColor, THREE.CanvasTexture>;
+  lockBadge?: THREE.Mesh;
 }
 
 export interface EnvironmentHandles {
   roadTex: THREE.CanvasTexture;
   roadStructuresGroup: THREE.Group;
-  launchZoneApronGroup: THREE.Group;
   slotLockMeshes: Map<number, THREE.Mesh>;
   slotHitboxes: THREE.Mesh[];
-  launchPads: LaunchPadHandle[];
+  slotPads: SlotPadHandle[];
 }
 
 export function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture {
@@ -794,7 +789,6 @@ export function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture 
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 256, 256);
 
-  // Outer octagonal hazard ring
   ctx.save();
   ctx.translate(128, 128);
   ctx.beginPath();
@@ -802,7 +796,6 @@ export function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture 
   ctx.fillStyle = '#334155';
   ctx.fill();
 
-  // Yellow-black caution stripes ring
   ctx.lineWidth = 22;
   ctx.strokeStyle = '#FACC15';
   ctx.beginPath();
@@ -816,7 +809,6 @@ export function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture 
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Inner launch ring & blast target crosshairs
   ctx.fillStyle = '#1E293B';
   ctx.beginPath();
   ctx.arc(0, 0, 82, 0, Math.PI * 2);
@@ -833,7 +825,6 @@ export function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture 
   ctx.arc(0, 0, 62, 0, Math.PI * 2);
   ctx.stroke();
 
-  // "PAD 1" / "PAD 2" / "PAD 3" badge at bottom edge
   ctx.fillStyle = '#FEF08A';
   ctx.font = 'bold 24px "Fredoka", sans-serif';
   ctx.textAlign = 'center';
@@ -856,13 +847,7 @@ export function buildEnvironment3D(
   const envGroup = new THREE.Group();
   const slotLockMeshes = new Map<number, THREE.Mesh>();
   const slotHitboxes: THREE.Mesh[] = [];
-  const launchPads: LaunchPadHandle[] = [];
-
-  // Pre-build cached rocket sprite textures for all 5 colors (used on gantry holo boards!)
-  const sharedHoloTextures = new Map<BusColor, THREE.CanvasTexture>();
-  (['green', 'cyan', 'white', 'orange', 'yellow'] as BusColor[]).forEach((col) => {
-    sharedHoloTextures.set(col, createRocketBadgeTexture(col));
-  });
+  const slotPads: SlotPadHandle[] = [];
 
   // 1. Transparent Shadow-Catcher Ground over the 9:16 background image
   const shadowCatcher = new THREE.Mesh(
@@ -870,178 +855,11 @@ export function buildEnvironment3D(
     new THREE.ShadowMaterial({ opacity: 0.24 })
   );
   shadowCatcher.rotation.x = -Math.PI / 2;
-  shadowCatcher.position.set(0, 0.04, 7.6);
+  shadowCatcher.position.set(0, 0.04, 7.2);
   shadowCatcher.receiveShadow = true;
   envGroup.add(shadowCatcher);
 
-  // 2. Spaceport Launch Apron & 3 Dedicated 3D Rocket Launch Pads
-  const launchZoneGroup = new THREE.Group();
-  launchZoneGroup.position.set(0, 0.05, 0);
-
-  const launchZoneApronGroup = new THREE.Group();
-  launchZoneApronGroup.position.set(0, 0, LAUNCH_PAD_Z);
-  const apronAsphalt = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(createRoundedRectShape(10.6, 1.92, 0.28), {
-      depth: 0.05,
-      bevelEnabled: false,
-    }),
-    new THREE.MeshStandardMaterial({
-      color: 0x3b465c,
-      roughness: 0.85,
-      metalness: 0.05,
-    })
-  );
-  apronAsphalt.rotation.x = Math.PI / 2;
-  apronAsphalt.position.set(0, 0.02, -0.18);
-  apronAsphalt.receiveShadow = true;
-  launchZoneApronGroup.add(apronAsphalt);
-
-  const apronRim = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(createRoundedRectShape(10.86, 2.14, 0.34), {
-      depth: 0.04,
-      bevelEnabled: false,
-    }),
-    new THREE.MeshStandardMaterial({ color: 0xe2d5be, roughness: 0.65 })
-  );
-  apronRim.rotation.x = Math.PI / 2;
-  apronRim.position.set(0, 0.005, -0.18);
-  apronRim.receiveShadow = true;
-  launchZoneApronGroup.add(apronRim);
-
-  // Subtle yellow guide dashes on the taxiway apron
-  const dashMat = new THREE.MeshBasicMaterial({
-    color: 0xfacc15,
-    transparent: true,
-    opacity: 0.72,
-  });
-  const dashGeo = new THREE.PlaneGeometry(0.42, 0.065);
-  for (let dx = -4.2; dx <= 4.2; dx += 0.84) {
-    const dMesh = new THREE.Mesh(dashGeo, dashMat);
-    dMesh.rotation.x = -Math.PI / 2;
-    dMesh.position.set(dx, 0.032, -0.82);
-    launchZoneApronGroup.add(dMesh);
-  }
-  launchZoneGroup.add(launchZoneApronGroup);
-
-  // Build 3 Detailed 3D Launch Pads (Left, Center, Right)
-  const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.25 });
-  const trussRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
-  const trussWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
-
-  for (const padSpec of LAUNCH_PADS_3D) {
-    const padGroup = new THREE.Group();
-    padGroup.position.set(padSpec.x, 0.03, padSpec.z);
-
-    // Concrete octagon base plinth (visible in Classic Frost; hidden on dedicated spaceport decks)
-    const padPlinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.84, 0.94, 0.11, 8),
-      steelDarkMat
-    );
-    padPlinth.position.y = 0.05;
-    padPlinth.rotation.y = Math.PI / 8;
-    padPlinth.castShadow = true;
-    padPlinth.receiveShadow = true;
-    padGroup.add(padPlinth);
-
-    // Top painted deck plate ("PAD 1 / 2 / 3" + yellow/black hazard ring for Classic Frost)
-    const deckTex = createLaunchPadDeckTexture(padSpec.index + 1);
-    const deckDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.80, 24),
-      new THREE.MeshBasicMaterial({ map: deckTex, transparent: true })
-    );
-    deckDisc.rotation.x = -Math.PI / 2;
-    deckDisc.position.y = 0.11;
-    padGroup.add(deckDisc);
-
-    // Glowing Status Ring around blast pit
-    const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.65,
-      roughness: 0.3,
-    });
-    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 10, 28), ringMat);
-    ringMesh.rotation.x = Math.PI / 2;
-    ringMesh.position.y = 0.14;
-    padGroup.add(ringMesh);
-
-    // Red-White Striped Launch Gantry Tower tucked on the upper-left rim of each pad bay
-    const towerX = -0.68;
-    const towerZ = -0.30;
-    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.24), steelDarkMat);
-    towerBase.position.set(towerX, 0.09, towerZ);
-    towerBase.castShadow = true;
-    padGroup.add(towerBase);
-
-    for (let seg = 0; seg < 4; seg++) {
-      const segMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.15, 0.26, 0.15),
-        seg % 2 === 0 ? trussRedMat : trussWhiteMat
-      );
-      segMesh.position.set(towerX, 0.29 + seg * 0.26, towerZ);
-      segMesh.castShadow = true;
-      padGroup.add(segMesh);
-    }
-
-    // Beacon strobe on top of gantry tower
-    const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0x4ade80,
-      emissive: 0x22c55e,
-      emissiveIntensity: 0.85,
-      roughness: 0.2,
-    });
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), beaconMat);
-    beacon.position.set(towerX, 1.30, towerZ);
-    padGroup.add(beacon);
-
-    // Movable Umbilical Clamp Arm
-    const clampArm = new THREE.Group();
-    clampArm.position.set(towerX + 0.04, 0.86, towerZ);
-    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.075, 0.085), trussWhiteMat);
-    armBeam.position.set(0.27, 0, 0);
-    armBeam.castShadow = true;
-    clampArm.add(armBeam);
-    const clampJaw = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.22), steelDarkMat);
-    clampJaw.position.set(0.54, 0, 0);
-    clampArm.add(clampJaw);
-    // Start swung open slightly
-    clampArm.rotation.y = 0.85;
-    padGroup.add(clampArm);
-
-    // Holographic Rocket Sprite Indicator floating beside gantry when pad is active
-    const holoSprite = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.46, 0.60),
-      new THREE.MeshBasicMaterial({
-        map: sharedHoloTextures.get('cyan'),
-        transparent: true,
-        opacity: 0.95,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    holoSprite.position.set(towerX, 1.68, towerZ + 0.05);
-    holoSprite.rotation.x = -Math.PI * 0.18;
-    holoSprite.visible = false;
-    padGroup.add(holoSprite);
-
-    launchZoneGroup.add(padGroup);
-    launchPads.push({
-      index: padSpec.index,
-      group: padGroup,
-      plinthMesh: padPlinth,
-      deckDisc,
-      ringMesh,
-      ringMat,
-      beaconMat,
-      clampArm,
-      holoSprite,
-      holoTextures: sharedHoloTextures,
-    });
-  }
-
-  envGroup.add(launchZoneGroup);
-
-  // 3. Upper Road Plane (dynamically swapped per level across 10 road shapes + tunnels/underpasses)
+  // 2. Upper Road Plane (dynamically swapped per level across 10 road shapes + tunnels/underpasses)
   const roadTex = createRoadImageTexture(maxAnisotropy);
   const roadPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(ROAD_PLANE_W, ROAD_PLANE_H),
@@ -1058,7 +876,7 @@ export function buildEnvironment3D(
   roadPlane.receiveShadow = true;
   envGroup.add(roadPlane);
 
-  // 4. 7 Angled Rocket Boarding Cradles
+  // 3. 7 Unified Upper Rocket Launch Pads (Rockets dock, board passengers, erect & launch directly here!)
   const bayMat = new THREE.MeshStandardMaterial({ color: 0x2b3242, roughness: 0.78 });
   const bayRimMat = new THREE.MeshStandardMaterial({ color: 0x4b5671, roughness: 0.6 });
   const vipRimMat = new THREE.MeshStandardMaterial({
@@ -1067,6 +885,9 @@ export function buildEnvironment3D(
     emissiveIntensity: 0.25,
     roughness: 0.35,
   });
+  const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.25 });
+  const trussRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
+  const trussWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
 
   const vipTagTex = createBadgeSignTexture('VIP', '#F59E0B', '#FFFFFF', false);
   const vipPlusTex = createBadgeSignTexture('+', '#FACC15', '#78350F', true);
@@ -1078,8 +899,8 @@ export function buildEnvironment3D(
     slotGroup.rotation.y = -slot.angle - Math.PI / 2;
 
     const rim = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(createRoundedRectShape(1.12, 1.66, 0.18), {
-        depth: 0.07,
+      new THREE.ExtrudeGeometry(createRoundedRectShape(1.08, 1.54, 0.18), {
+        depth: 0.065,
         bevelEnabled: false,
       }),
       slot.isVip ? vipRimMat : bayRimMat
@@ -1089,8 +910,8 @@ export function buildEnvironment3D(
     slotGroup.add(rim);
 
     const bayPad = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(createRoundedRectShape(0.98, 1.52, 0.14), {
-        depth: 0.085,
+      new THREE.ExtrudeGeometry(createRoundedRectShape(0.94, 1.40, 0.14), {
+        depth: 0.08,
         bevelEnabled: false,
       }),
       bayMat
@@ -1100,39 +921,104 @@ export function buildEnvironment3D(
     bayPad.receiveShadow = true;
     slotGroup.add(bayPad);
 
+    // Glowing Launch Blast Ring around each pad center
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+    });
+    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.41, 0.03, 10, 26), ringMat);
+    ringMesh.rotation.x = Math.PI / 2;
+    ringMesh.position.y = 0.022;
+    slotGroup.add(ringMesh);
+
+    // Compact Red-White Launch Gantry Tower tucked on the upper-left corner of the Launch Pad
+    const towerX = -0.44;
+    const towerZ = -0.48;
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.18), steelDarkMat);
+    towerBase.position.set(towerX, 0.06, towerZ);
+    towerBase.castShadow = true;
+    slotGroup.add(towerBase);
+
+    for (let seg = 0; seg < 3; seg++) {
+      const segMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.115, 0.24, 0.115),
+        seg % 2 === 0 ? trussRedMat : trussWhiteMat
+      );
+      segMesh.position.set(towerX, 0.22 + seg * 0.24, towerZ);
+      segMesh.castShadow = true;
+      slotGroup.add(segMesh);
+    }
+
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0x4ade80,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+    });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), beaconMat);
+    beacon.position.set(towerX, 0.90, towerZ);
+    slotGroup.add(beacon);
+
+    // Movable Umbilical Clamp Arm reaching from tower toward pad center
+    const clampArm = new THREE.Group();
+    clampArm.position.set(towerX + 0.02, 0.62, towerZ + 0.04);
+    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.06, 0.07), trussWhiteMat);
+    armBeam.position.set(0.25, 0, 0);
+    armBeam.castShadow = true;
+    clampArm.add(armBeam);
+    const clampJaw = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.18), steelDarkMat);
+    clampJaw.position.set(0.50, 0, 0);
+    clampArm.add(clampJaw);
+    clampArm.rotation.y = 0.95;
+    slotGroup.add(clampArm);
+
     if (slot.isVip) {
       const vipTab = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.08, 0.94),
+        new THREE.BoxGeometry(0.48, 0.06, 0.22),
         new THREE.MeshStandardMaterial({ map: vipTagTex, roughness: 0.4 })
       );
-      vipTab.position.set(-0.67, 0.03, 0);
+      vipTab.position.set(0.12, 0.05, 0.72);
       slotGroup.add(vipTab);
     }
 
+    let lockBadge: THREE.Mesh | undefined;
     if (slot.locked) {
-      const lockBadge = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.56, 0.56),
+      lockBadge = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.54, 0.54),
         new THREE.MeshBasicMaterial({
           map: slot.isVip ? vipPlusTex : greenPlusTex,
           transparent: true,
         })
       );
       lockBadge.rotation.x = -Math.PI / 2;
-      lockBadge.position.set(0, 0.095, 0);
+      lockBadge.position.set(0, 0.10, 0);
       slotGroup.add(lockBadge);
       slotLockMeshes.set(slot.index, lockBadge);
     }
 
     const hitbox = new THREE.Mesh(
-      new THREE.BoxGeometry(1.16, 0.42, 1.7),
+      new THREE.BoxGeometry(1.18, 0.42, 1.58),
       new THREE.MeshBasicMaterial({ visible: false })
     );
-    hitbox.position.y = 0.1;
+    hitbox.position.y = 0.12;
     hitbox.userData = { slotIndex: slot.index };
     slotGroup.add(hitbox);
     slotHitboxes.push(hitbox);
 
     envGroup.add(slotGroup);
+    slotPads.push({
+      index: slot.index,
+      group: slotGroup,
+      rimMesh: rim,
+      bayPadMesh: bayPad,
+      ringMesh,
+      ringMat,
+      beaconMat,
+      clampArm,
+      lockBadge,
+    });
   }
 
   const roadStructuresGroup = new THREE.Group();
@@ -1142,10 +1028,9 @@ export function buildEnvironment3D(
   return {
     roadTex,
     roadStructuresGroup,
-    launchZoneApronGroup,
     slotLockMeshes,
     slotHitboxes,
-    launchPads,
+    slotPads,
   };
 }
 

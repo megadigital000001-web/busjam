@@ -27,26 +27,20 @@ export const RING_ROWS = 44;
 export const RING_COLS = 4;
 export const RING_CAPACITY = RING_ROWS * RING_COLS; // 176 slots in central rounded-triangle loop
 
-// Complete bottom courtyard parking bounds matched to winter_canal_backdrop_v2.jpg
+// Spacious bottom courtyard parking bounds (reclaimed space after moving launch pads into the upper row!)
 export const LOT_BOUNDS_3D = {
-  left: -4.35,
-  right: 4.35,
-  top: 6.15,
-  bottom: 13.05,
-  laneLeft: -5.05,
-  laneRight: 5.05,
-  laneTop: 5.45,
-  laneBottom: 13.65,
+  left: -4.45,
+  right: 4.45,
+  top: 4.30,
+  bottom: 13.15,
+  laneLeft: -5.10,
+  laneRight: 5.10,
+  laneTop: 3.65,
+  laneBottom: 13.70,
 };
 
-export const EXIT_ROAD_Z = 3.92;
+export const EXIT_ROAD_Z = 3.55;
 export const EXIT_GATE_X = 4.65;
-export const LAUNCH_PAD_Z = 3.96;
-export const LAUNCH_PADS_3D = [
-  { index: 0, x: -2.85, z: LAUNCH_PAD_Z },
-  { index: 1, x: 0.0, z: LAUNCH_PAD_Z },
-  { index: 2, x: 2.85, z: LAUNCH_PAD_Z },
-] as const;
 
 // Road splines are built dynamically per RoadShapeId via roadShapes.ts
 
@@ -439,61 +433,27 @@ export function getFeederPosition3D(
   };
 }
 
-// 7 angled 3D parking bays arranged cleanly between the loop curb and the horizontal Exit Road
-export function createInitialSlots3D(): Slot[] {
+// 7 Upper Launch Pad bays arranged cleanly along the upper Launchport Terrace below the passenger road
+export function createInitialSlots3D(
+  customPads?: ReadonlyArray<{ x: number; z: number; angle?: number }>
+): Slot[] {
   const xs = [-3.90, -2.60, -1.30, 0, 1.30, 2.60, 3.90];
   const zs = [1.86, 2.02, 2.12, 2.16, 2.12, 2.02, 1.86];
   const tilts = [-0.24, -0.15, -0.07, 0, 0.07, 0.15, 0.24];
 
-  return xs.map((x, i) => ({
-    index: i,
-    x,
-    z: zs[i],
-    angle: -Math.PI / 2 + tilts[i] * 0.65,
-    isVip: i === 0,
-    locked: i === 0 || i >= 5,
-    unlockCost: i === 0 ? 40 : 30,
-    vehicleId: null,
-  }));
-}
-
-// 3 Launch Pads positioned cleanly at the active background's circular launch bays
-export function createInitialLaunchPads3D(
-  customCoords?: ReadonlyArray<{ x: number; z: number }>
-): Array<{
-  index: number;
-  x: number;
-  z: number;
-  vehicleId: string | null;
-}> {
-  const source = customCoords && customCoords.length === 3 ? customCoords : LAUNCH_PADS_3D;
-  return source.map((p, index) => ({
-    index,
-    x: p.x,
-    z: p.z,
-    vehicleId: null,
-  }));
-}
-
-// Filled rocket rolls back out of its boarding dock onto the apron and straight onto its assigned Launch Pad
-export function buildTaxiToPadPath3D(
-  slot: Slot,
-  pad: { x: number; z: number }
-): Point2D[] {
-  const apronZ = slot.z + 1.12;
-  const dx = pad.x - slot.x;
-  const stepSign = Math.abs(dx) < 0.05 ? 1 : Math.sign(dx);
-  return [
-    { x: slot.x, z: slot.z },
-    { x: slot.x + dx * 0.12, z: apronZ },
-    { x: pad.x - stepSign * 0.45, z: pad.z },
-    { x: pad.x, z: pad.z },
-  ];
-}
-
-// Kept for compatibility
-export function buildDeparturePath3D(slot: Slot): Point2D[] {
-  return buildTaxiToPadPath3D(slot, LAUNCH_PADS_3D[1]);
+  return xs.map((defX, i) => {
+    const custom = customPads?.[i];
+    return {
+      index: i,
+      x: custom ? custom.x : defX,
+      z: custom ? custom.z : zs[i],
+      angle: custom?.angle ?? -Math.PI / 2 + tilts[i] * 0.65,
+      isVip: i === 0,
+      locked: i === 0 || i >= 5,
+      unlockCost: i === 0 ? 40 : 30,
+      vehicleId: null,
+    };
+  });
 }
 
 export function getPolylineLength3D(pts: Point2D[]): number {

@@ -6,7 +6,6 @@ import {
   COLOR_PALETTES,
   ExhaustParticle,
   GameStatus,
-  LaunchPad,
   LevelData,
   Passenger,
   RocketDesignId,
@@ -16,11 +15,9 @@ import {
 } from '../types/game';
 import {
   buildExitPath3D,
-  buildTaxiToPadPath3D,
   CAMERA_FOV,
   CAMERA_POS,
   CAMERA_TARGET,
-  createInitialLaunchPads3D,
   createInitialSlots3D,
   getFeederPosition3D,
   getPolylineLength3D,
@@ -58,7 +55,7 @@ interface GameCanvas3DProps {
   status: GameStatus;
   rocketDesign: RocketDesignId;
   hasDedicatedLaunchDeck: boolean;
-  launchPadCoords: ReadonlyArray<{ x: number; z: number }>;
+  slotPadCoords: ReadonlyArray<{ x: number; z: number; angle?: number }>;
   airliftMode: boolean;
   onCancelAirlift: () => void;
   onAirliftUsed: () => void;
@@ -82,7 +79,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       status,
       rocketDesign,
       hasDedicatedLaunchDeck,
-      launchPadCoords,
+      slotPadCoords,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -101,7 +98,6 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     const simRef = useRef<{
       vehicles: Vehicle[];
       slots: Slot[];
-      launchPads: LaunchPad[];
       passengers: Passenger[];
       ringGrid: (Passenger | null)[][];
       ringPhase: number;
@@ -121,8 +117,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       lastBadgeHash: string;
     }>({
       vehicles: [],
-      slots: createInitialSlots3D(),
-      launchPads: createInitialLaunchPads3D(launchPadCoords),
+      slots: createInitialSlots3D(slotPadCoords),
       passengers: [],
       ringGrid: Array.from({ length: RING_ROWS }, () => Array(RING_COLS).fill(null)),
       ringPhase: 0,
@@ -146,7 +141,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       status,
       rocketDesign,
       hasDedicatedLaunchDeck,
-      launchPadCoords,
+      slotPadCoords,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -160,7 +155,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       status,
       rocketDesign,
       hasDedicatedLaunchDeck,
-      launchPadCoords,
+      slotPadCoords,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -171,46 +166,50 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       onToast,
     };
 
-    const applyLaunchPadLayout = (
-      coords: ReadonlyArray<{ x: number; z: number }>,
+    const applySlotPadLayout = (
+      coords: ReadonlyArray<{ x: number; z: number; angle?: number }>,
       dedicatedDeck: boolean
     ) => {
       const sim = simRef.current;
-      for (let i = 0; i < sim.launchPads.length; i++) {
+      for (let i = 0; i < sim.slots.length; i++) {
         const c = coords[i];
         if (!c) continue;
-        sim.launchPads[i].x = c.x;
-        sim.launchPads[i].z = c.z;
+        sim.slots[i].x = c.x;
+        sim.slots[i].z = c.z;
+        if (c.angle !== undefined) {
+          sim.slots[i].angle = c.angle;
+        }
       }
 
       if (sim.envHandles) {
-        sim.envHandles.launchZoneApronGroup.visible = !dedicatedDeck;
-        for (const padHandle of sim.envHandles.launchPads) {
-          const c = coords[padHandle.index];
-          if (c) {
-            padHandle.group.position.set(c.x, 0.03, c.z);
+        for (const padHandle of sim.envHandles.slotPads) {
+          const slot = sim.slots[padHandle.index];
+          if (slot) {
+            padHandle.group.position.set(slot.x, 0.08, slot.z);
+            padHandle.group.rotation.y = -slot.angle - Math.PI / 2;
+            padHandle.ringMesh.visible = !slot.locked;
           }
-          padHandle.plinthMesh.visible = !dedicatedDeck;
-          padHandle.deckDisc.visible = !dedicatedDeck;
-          padHandle.ringMesh.position.y = dedicatedDeck ? 0.025 : 0.14;
-          const ringScale = dedicatedDeck ? 1.22 : 1.0;
+          padHandle.rimMesh.visible = !dedicatedDeck;
+          padHandle.bayPadMesh.visible = !dedicatedDeck;
+          padHandle.ringMesh.position.y = dedicatedDeck ? 0.018 : 0.095;
+          const ringScale = dedicatedDeck ? 1.12 : 1.0;
           padHandle.ringMesh.scale.set(ringScale, ringScale, 1);
         }
       }
 
       for (const v of sim.vehicles) {
-        if (v.padIndex === null || v.padIndex === undefined) continue;
-        const pad = sim.launchPads[v.padIndex];
-        if (!pad) continue;
-        if (v.state === 'erecting' || v.state === 'igniting' || v.state === 'launching') {
-          v.x = pad.x;
-          v.z = pad.z;
-        } else if (v.state === 'taxi_to_pad' && v.exitPath.length >= 2) {
-          const start = v.exitPath[0];
-          const dx = pad.x - start.x;
-          const stepSign = Math.abs(dx) < 0.05 ? 1 : Math.sign(dx);
-          v.exitPath[v.exitPath.length - 2] = { x: pad.x - stepSign * 0.45, z: pad.z };
-          v.exitPath[v.exitPath.length - 1] = { x: pad.x, z: pad.z };
+        if (v.slotIndex === null) continue;
+        const slot = sim.slots[v.slotIndex];
+        if (!slot) continue;
+        if (v.state === 'slot' || v.state === 'erecting' || v.state === 'igniting' || v.state === 'launching') {
+          v.x = slot.x;
+          v.z = slot.z;
+          if (v.state === 'slot') {
+            v.angle = slot.angle;
+          }
+        } else if (v.state === 'exiting' && v.exitPath.length >= 2) {
+          v.exitPath[v.exitPath.length - 2].x = slot.x;
+          v.exitPath[v.exitPath.length - 1] = { x: slot.x, z: slot.z };
         }
       }
     };
@@ -237,8 +236,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         uprightProgress: 0,
         launchY: 0.12,
       }));
-      const slots = createInitialSlots3D();
-      const launchPads = createInitialLaunchPads3D(propsRef.current.launchPadCoords);
+      const slots = createInitialSlots3D(propsRef.current.slotPadCoords);
 
       if (sim.envHandles) {
         updateRoadTexture(sim.envHandles.roadTex, roadShapeId);
@@ -247,9 +245,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
           const lockMesh = sim.envHandles.slotLockMeshes.get(slot.index);
           if (lockMesh) lockMesh.visible = slot.locked;
         }
-        for (const padHandle of sim.envHandles.launchPads) {
-          padHandle.clampArm.rotation.y = 0.85;
-          padHandle.holoSprite.visible = false;
+        for (const padHandle of sim.envHandles.slotPads) {
+          padHandle.clampArm.rotation.y = 0.95;
           padHandle.ringMat.color.setHex(0x22d3ee);
           padHandle.ringMat.emissive.setHex(0x0ea5e9);
           padHandle.ringMat.emissiveIntensity = 0.65;
@@ -310,9 +307,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
 
       sim.vehicles = vehicles;
       sim.slots = slots;
-      sim.launchPads = launchPads;
-      applyLaunchPadLayout(
-        propsRef.current.launchPadCoords,
+      applySlotPadLayout(
+        propsRef.current.slotPadCoords,
         propsRef.current.hasDedicatedLaunchDeck
       );
       sim.passengers = passengers;
@@ -365,8 +361,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     }, [rocketDesign]);
 
     useEffect(() => {
-      applyLaunchPadLayout(launchPadCoords, hasDedicatedLaunchDeck);
-    }, [launchPadCoords, hasDedicatedLaunchDeck]);
+      applySlotPadLayout(slotPadCoords, hasDedicatedLaunchDeck);
+    }, [slotPadCoords, hasDedicatedLaunchDeck]);
 
     useEffect(() => {
       const container = mountRef.current;
@@ -457,8 +453,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         renderer.capabilities.getMaxAnisotropy()
       );
       simRef.current.envHandles = envHandles;
-      applyLaunchPadLayout(
-        propsRef.current.launchPadCoords,
+      applySlotPadLayout(
+        propsRef.current.slotPadCoords,
         propsRef.current.hasDedicatedLaunchDeck
       );
 
@@ -665,34 +661,11 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         }
       }
 
-      function assignRocketToLaunchPad(sim: typeof simRef.current, rocket: Vehicle): boolean {
-        const freePads = sim.launchPads.filter((lp) => lp.vehicleId === null);
-        if (freePads.length === 0) {
-          rocket.state = 'waiting_pad';
-          return false;
-        }
-        // Pick closest open launch pad
-        freePads.sort((a, b) => Math.abs(a.x - rocket.x) - Math.abs(b.x - rocket.x));
-        const pad = freePads[0];
-        pad.vehicleId = rocket.id;
-        rocket.padIndex = pad.index;
-        rocket.state = 'taxi_to_pad';
-        rocket.departProgress = 0;
-        const originSlot: Slot =
-          rocket.slotIndex !== null
-            ? sim.slots[rocket.slotIndex]
-            : {
-                index: -1,
-                x: rocket.x,
-                z: rocket.z,
-                angle: rocket.angle,
-                isVip: false,
-                locked: false,
-                unlockCost: 0,
-                vehicleId: null,
-              };
-        rocket.exitPath = buildTaxiToPadPath3D(originSlot, pad);
-        return true;
+      function startUpperPadLaunch(rocket: Vehicle) {
+        rocket.state = 'erecting';
+        rocket.uprightProgress = 0;
+        rocket.padTimer = 0;
+        sound.playRocketErect();
       }
 
       function tick() {
@@ -710,7 +683,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
           // Continuously circulate the closed passenger road loop clockwise
           sim.ringPhase = (sim.ringPhase + dt * 3.8) % RING_ROWS;
 
-          // 1. Update rockets (lot -> boarding cradle -> taxi to launch pad -> stand upright -> ignite -> launch skyward & disappear!)
+          // 1. Update rockets (lot -> upper launch pad -> board passengers -> stand upright -> ignite -> blast skyward!)
           for (const v of sim.vehicles) {
             const handle = sim.vehicleMeshes.get(v.id);
             if (!handle) continue;
@@ -747,42 +720,9 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                 v.z = sample.z;
                 v.angle = sample.angle;
               }
-            } else if (v.state === 'waiting_pad') {
-              assignRocketToLaunchPad(sim, v);
-            } else if (v.state === 'taxi_to_pad') {
-              const pathLen = Math.max(2.6, getPolylineLength3D(v.exitPath));
-              v.departProgress += (dt * 6.4) / pathLen;
-              if (Math.random() < 0.55) {
-                sim.exhaust.push({
-                  x: v.x - Math.cos(v.angle) * (v.width * 0.52),
-                  y: 0.24,
-                  z: v.z - Math.sin(v.angle) * (v.width * 0.52),
-                  scale: 0.65 + Math.random() * 0.35,
-                  alpha: 0.75,
-                  vx: (Math.random() - 0.5) * 0.35,
-                  vy: 0.32,
-                  vz: (Math.random() - 0.5) * 0.35,
-                });
-              }
-
-              if (v.departProgress >= 1) {
-                const pad = sim.launchPads[v.padIndex ?? 1];
-                v.x = pad.x;
-                v.z = pad.z;
-                v.state = 'erecting';
-                v.uprightProgress = 0;
-                v.padTimer = 0;
-                sound.playRocketErect();
-              } else {
-                const sample = samplePolyline3D(v.exitPath, v.departProgress);
-                v.x = sample.x;
-                v.z = sample.z;
-                v.angle = sample.angle;
-              }
             } else if (v.state === 'erecting') {
-              // Smoothly rotate rocket upright (0 -> PI/2) so nose cone aims straight UP to the sky!
-              v.uprightProgress = Math.min(1, (v.uprightProgress ?? 0) + dt * 1.9);
-              // Smoothly square rocket orientation to angle = 0 on the pad
+              // Smoothly rotate rocket upright (0 -> PI/2) right on its upper Launch Pad!
+              v.uprightProgress = Math.min(1, (v.uprightProgress ?? 0) + dt * 1.95);
               const diff = Math.atan2(Math.sin(0 - v.angle), Math.cos(0 - v.angle));
               v.angle += diff * Math.min(1, dt * 10);
 
@@ -798,24 +738,23 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
               const fIdx = Math.floor(sim.time * 22) % 8;
               setGridSpriteFrame(handle.flameTex, fIdx, 4, 2);
 
-              // Billowing launchpad steam/smoke plumes from our 8-frame smoke sprite sheet!
               if (sim.smokePool && Math.random() < 0.78) {
                 const a = Math.random() * Math.PI * 2;
-                const spd = 1.4 + Math.random() * 1.8;
+                const spd = 1.3 + Math.random() * 1.6;
                 sim.smokePool.spawn(
-                  v.x + Math.cos(a) * 0.2,
+                  v.x + Math.cos(a) * 0.18,
                   0.38,
-                  v.z + Math.sin(a) * 0.2,
+                  v.z + Math.sin(a) * 0.18,
                   Math.cos(a) * spd,
                   0.45 + Math.random() * 0.5,
                   Math.sin(a) * spd * 0.7,
-                  0.58,
-                  1.75,
-                  0.78
+                  0.52,
+                  1.55,
+                  0.74
                 );
               }
 
-              if (v.padTimer >= 0.42) {
+              if (v.padTimer >= 0.40) {
                 v.state = 'launching';
                 v.padTimer = 0;
                 v.launchY = 0.12;
@@ -823,8 +762,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
               }
             } else if (v.state === 'launching') {
               v.padTimer = (v.padTimer ?? 0) + dt;
-              const t = Math.min(1, v.padTimer / 1.18);
-              // Exponential liftoff straight UP (+Y) into space until disappearing!
+              const t = Math.min(1, v.padTimer / 1.12);
               v.launchY = 0.12 + 28.0 * Math.pow(t, 2.05);
 
               handle.flameGroup.visible = true;
@@ -836,18 +774,17 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                 1
               );
 
-              // Trailing rocket vapor smoke cloud sprites along ascent
-              if (sim.smokePool && t < 0.78 && Math.random() < 0.72) {
+              if (sim.smokePool && t < 0.75 && Math.random() < 0.68) {
                 sim.smokePool.spawn(
-                  v.x + (Math.random() - 0.5) * 0.22,
+                  v.x + (Math.random() - 0.5) * 0.2,
                   Math.max(0.4, (v.launchY ?? 0.4) - 0.25),
-                  v.z + (Math.random() - 0.5) * 0.22,
-                  (Math.random() - 0.5) * 0.9,
+                  v.z + (Math.random() - 0.5) * 0.2,
+                  (Math.random() - 0.5) * 0.8,
                   -0.6 - Math.random() * 0.6,
-                  (Math.random() - 0.5) * 0.7,
-                  0.52,
-                  1.6,
-                  0.72
+                  (Math.random() - 0.5) * 0.6,
+                  0.48,
+                  1.45,
+                  0.7
                 );
               }
 
@@ -855,10 +792,10 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                 v.state = 'gone';
                 handle.group.visible = false;
                 handle.flameGroup.visible = false;
-                if (v.padIndex !== null && v.padIndex !== undefined) {
-                  const pad = sim.launchPads[v.padIndex];
-                  if (pad && pad.vehicleId === v.id) {
-                    pad.vehicleId = null;
+                if (v.slotIndex !== null) {
+                  const s = sim.slots[v.slotIndex];
+                  if (s && s.vehicleId === v.id) {
+                    s.vehicleId = null;
                   }
                 }
               }
@@ -867,12 +804,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
             if (v.state !== 'gone') {
               let drawX = v.x;
               let drawZ = v.z;
-              let drawY =
-                v.state === 'slot' ||
-                v.state === 'waiting_pad' ||
-                v.state === 'taxi_to_pad' ||
-                v.state === 'erecting' ||
-                v.state === 'igniting'
+              const drawY =
+                v.state === 'slot' || v.state === 'erecting' || v.state === 'igniting'
                   ? 0.08
                   : v.state === 'launching'
                     ? v.launchY ?? 0.12
@@ -884,8 +817,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                 drawZ += Math.sin(v.angle) * bump;
               }
               if (v.state === 'igniting') {
-                drawX += (Math.random() - 0.5) * 0.05;
-                drawZ += (Math.random() - 0.5) * 0.05;
+                drawX += (Math.random() - 0.5) * 0.045;
+                drawZ += (Math.random() - 0.5) * 0.045;
               }
 
               const sinceBoard = sim.time - v.lastBoardTime;
@@ -894,13 +827,12 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                 sc = 1 + Math.sin((sinceBoard / 0.14) * Math.PI) * 0.08;
               }
               if (v.state === 'launching') {
-                const lt = Math.min(1, (v.padTimer ?? 0) / 1.18);
+                const lt = Math.min(1, (v.padTimer ?? 0) / 1.12);
                 if (lt > 0.68) {
                   sc = Math.max(0.02, 1 - (lt - 0.68) / 0.32);
                 }
               }
 
-              // Tilt rocket upright smoothly on the Launch Pad (pitch: 0 -> PI/2)
               const up =
                 v.state === 'erecting'
                   ? v.uprightProgress ?? 0
@@ -925,8 +857,6 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
 
               if (
                 v.state === 'slot' ||
-                v.state === 'waiting_pad' ||
-                v.state === 'taxi_to_pad' ||
                 v.state === 'erecting' ||
                 v.state === 'igniting' ||
                 v.state === 'launching'
@@ -940,17 +870,18 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
             }
           }
 
-          // 1b. Update 3 Launch Pads (clamp arms, status ring colors, gantry sprite holograms)
+          // 1b. Update 7 Upper Launch Pads (gantry clamp arms, status blast rings, beacons)
           if (sim.envHandles) {
-            for (const padHandle of sim.envHandles.launchPads) {
-              const padState = sim.launchPads[padHandle.index];
-              const occupant = padState?.vehicleId
-                ? sim.vehicles.find((rv) => rv.id === padState.vehicleId)
+            for (const padHandle of sim.envHandles.slotPads) {
+              const slotState = sim.slots[padHandle.index];
+              const occupant = slotState?.vehicleId
+                ? sim.vehicles.find((rv) => rv.id === slotState.vehicleId)
                 : undefined;
 
+              padHandle.ringMesh.visible = !slotState?.locked;
+
               if (!occupant) {
-                padHandle.clampArm.rotation.y += (0.85 - padHandle.clampArm.rotation.y) * Math.min(1, dt * 6);
-                padHandle.holoSprite.visible = false;
+                padHandle.clampArm.rotation.y += (0.95 - padHandle.clampArm.rotation.y) * Math.min(1, dt * 6);
                 padHandle.ringMat.color.setHex(0x22d3ee);
                 padHandle.ringMat.emissive.setHex(0x0ea5e9);
                 padHandle.ringMat.emissiveIntensity = 0.55;
@@ -959,23 +890,12 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
               } else {
                 const targetArm =
                   occupant.state === 'erecting'
-                    ? 0.08
+                    ? 0.12
                     : occupant.state === 'igniting' || occupant.state === 'launching'
-                      ? 0.92
-                      : 0.72;
+                      ? 0.95
+                      : 0.78;
                 padHandle.clampArm.rotation.y +=
                   (targetArm - padHandle.clampArm.rotation.y) * Math.min(1, dt * 8);
-
-                const tex = padHandle.holoTextures.get(occupant.color);
-                if (tex) {
-                  const mat = padHandle.holoSprite.material as THREE.MeshBasicMaterial;
-                  if (mat.map !== tex) {
-                    mat.map = tex;
-                    mat.needsUpdate = true;
-                  }
-                }
-                padHandle.holoSprite.visible = occupant.state !== 'launching';
-                padHandle.holoSprite.position.y = 1.68 + Math.sin(sim.time * 4.5 + padHandle.index) * 0.05;
 
                 if (occupant.state === 'igniting' || occupant.state === 'launching') {
                   padHandle.ringMat.color.setHex(0xf97316);
@@ -1053,11 +973,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                   sound.playHop();
 
                   if (targetBus.boarded >= targetBus.capacity && targetBus.state === 'slot') {
-                    if (targetBus.slotIndex !== null) {
-                      const slot = sim.slots[targetBus.slotIndex];
-                      slot.vehicleId = null;
-                    }
-                    assignRocketToLaunchPad(sim, targetBus);
+                    startUpperPadLaunch(targetBus);
                   }
                 }
               }
@@ -1183,10 +1099,16 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
           } else {
             const unlockedSlots = sim.slots.filter((s) => !s.locked);
             const allUnlockedFull = unlockedSlots.every((s) => s.vehicleId !== null);
-            const anyExiting = sim.vehicles.some((v) => v.state === 'exiting');
+            const anyTransitioning = sim.vehicles.some(
+              (v) =>
+                v.state === 'exiting' ||
+                v.state === 'erecting' ||
+                v.state === 'igniting' ||
+                v.state === 'launching'
+            );
             const anyHopping = sim.passengers.some((psg) => psg.state === 'hopping');
 
-            if (allUnlockedFull && !anyExiting && !anyHopping) {
+            if (allUnlockedFull && !anyTransitioning && !anyHopping) {
               const parkedColors = new Set(
                 sim.vehicles.filter((v) => v.state === 'slot').map((v) => v.color)
               );
@@ -1266,6 +1188,8 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
           slot.locked = false;
           const lockMesh = simRef.current.envHandles?.slotLockMeshes.get(slotIndex);
           if (lockMesh) lockMesh.visible = false;
+          const padHandle = simRef.current.envHandles?.slotPads[slotIndex];
+          if (padHandle) padHandle.ringMesh.visible = true;
           simRef.current.stuckTimer = 0;
           sound.playBooster();
         }

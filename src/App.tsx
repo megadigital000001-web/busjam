@@ -292,7 +292,7 @@ export default function App() {
           status={status}
           rocketDesign={rocketDesign}
           hasDedicatedLaunchDeck={activeBg.hasDedicatedLaunchDeck}
-          launchPadCoords={activeBg.launchPads}
+          slotPadCoords={activeBg.slotPads}
           airliftMode={airliftMode}
           onCancelAirlift={() => setAirliftMode(false)}
           onAirliftUsed={handleAirliftUsed}
