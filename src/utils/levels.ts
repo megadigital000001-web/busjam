@@ -20,10 +20,12 @@ function mulberry32(seed: number) {
 }
 
 const SIZE_SPECS: Record<VehicleSize, { width: number; depth: number; caps: number[] }> = {
-  car: { width: 0.70, depth: 0.38, caps: [6, 8, 8] },
-  van: { width: 0.90, depth: 0.42, caps: [10, 12, 14] },
-  bus: { width: 1.14, depth: 0.46, caps: [16, 18, 22] },
+  car: { width: 0.94, depth: 0.40, caps: [6, 8, 8] },
+  van: { width: 1.14, depth: 0.44, caps: [10, 12, 14] },
+  bus: { width: 1.36, depth: 0.48, caps: [16, 18, 22] },
 };
+
+const INTER_ROCKET_GAP_PAD = 0.065;
 
 const CANDIDATE_ANGLES_DEG = [
   0, 30, 60, 90, 120, 150, 180, -30, -60, -90, -120, -150, 45, 135, -45, -135,
@@ -70,8 +72,8 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
   const halfSpanZ = (maxZ - minZ) / 2;
 
   // 1. Sample a fine lattice over [-1, 1] x [-1, 1] inside the pattern silhouette
-  const cols = 36;
-  const rows = 28;
+  const cols = 40;
+  const rows = 32;
   const rawCandidates: CandidatePoint[] = [];
 
   for (let r = 0; r < rows; r++) {
@@ -104,7 +106,7 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
   // Sort high-priority features (accents & boundary outline) first
   rawCandidates.sort((a, b) => b.priority - a.priority);
 
-  const targetVehicles = Math.min(58, 42 + Math.floor(levelNumber * 0.8));
+  const targetVehicles = Math.min(42, 28 + Math.floor(levelNumber * 0.6));
 
   const placed: Array<{
     id: string;
@@ -123,10 +125,10 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
   const tryPlaceAt = (cand: CandidatePoint, size: VehicleSize, angleDeg: number): boolean => {
     const spec = SIZE_SPECS[size];
     const angle = (angleDeg * Math.PI) / 180;
-    const obb = getOBBCorners3D(cand.x, cand.z, spec.width, spec.depth, angle, 0.02);
+    const boundsObb = getOBBCorners3D(cand.x, cand.z, spec.width, spec.depth, angle, 0.02);
 
     let cornersInside = 0;
-    for (const corner of obb) {
+    for (const corner of boundsObb) {
       if (
         corner.x < LOT_BOUNDS_3D.left + 0.04 ||
         corner.x > LOT_BOUNDS_3D.right - 0.04 ||
@@ -144,6 +146,15 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
     }
     if (cornersInside < 3) return false;
 
+    const spacedObb = getOBBCorners3D(
+      cand.x,
+      cand.z,
+      spec.width,
+      spec.depth,
+      angle,
+      INTER_ROCKET_GAP_PAD
+    );
+
     for (const other of placed) {
       const otherObb = getOBBCorners3D(
         other.x,
@@ -151,9 +162,9 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
         other.width,
         other.depth,
         other.angle,
-        0.02
+        INTER_ROCKET_GAP_PAD
       );
-      if (obbOverlap3D(obb, otherObb)) return false;
+      if (obbOverlap3D(spacedObb, otherObb)) return false;
     }
 
     const capacity = spec.caps[Math.floor(rng() * spec.caps.length)];
@@ -173,14 +184,14 @@ export function generateLevel(levelNumber: number, extraSeed = 0): LevelData {
     return true;
   };
 
-  // 2. Furthest-point stratified pass so the whole shape fills evenly without gaps
+  // 2. Furthest-point stratified pass so the whole shape fills evenly with clean breathing gaps
   const remainingCands = [...rawCandidates];
   while (placed.length < targetVehicles && remainingCands.length > 0) {
     // Pick candidate from top tier that is well-spaced from already placed vehicles
     let bestIdx = 0;
     if (placed.length > 0) {
       let bestScore = -Infinity;
-      const sampleCount = Math.min(remainingCands.length, 45);
+      const sampleCount = Math.min(remainingCands.length, 64);
       for (let i = 0; i < sampleCount; i++) {
         const c = remainingCands[i];
         let minD = Infinity;

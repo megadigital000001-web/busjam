@@ -9,6 +9,7 @@ import {
   LaunchPad,
   LevelData,
   Passenger,
+  RocketDesignId,
   Slot,
   SlotBadgeInfo,
   Vehicle,
@@ -55,6 +56,7 @@ export interface GameCanvasHandle {
 interface GameCanvas3DProps {
   levelData: LevelData;
   status: GameStatus;
+  rocketDesign: RocketDesignId;
   airliftMode: boolean;
   onCancelAirlift: () => void;
   onAirliftUsed: () => void;
@@ -76,6 +78,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     {
       levelData,
       status,
+      rocketDesign,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -137,6 +140,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
 
     const propsRef = useRef({
       status,
+      rocketDesign,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -148,6 +152,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     });
     propsRef.current = {
       status,
+      rocketDesign,
       airliftMode,
       onCancelAirlift,
       onAirliftUsed,
@@ -203,7 +208,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
 
       if (root) {
         for (const v of vehicles) {
-          const handle = createVehicleGroup3D(v);
+          const handle = createVehicleGroup3D(v, propsRef.current.rocketDesign);
           sim.vehicleMeshes.set(v.id, handle);
           root.add(handle.group);
         }
@@ -271,6 +276,37 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       syncLevelToScene(levelData);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [levelData]);
+
+    // Live-swap all 3D rocket meshes in-place when user picks a new Rocket Design!
+    useEffect(() => {
+      const sim = simRef.current;
+      const root = sim.vehicleGroupRoot;
+      if (!root || sim.vehicles.length === 0) return;
+
+      for (const h of sim.vehicleMeshes.values()) {
+        h.flameTex.dispose();
+      }
+      disposeGroupChildren(root);
+      sim.vehicleMeshes.clear();
+
+      for (const v of sim.vehicles) {
+        const handle = createVehicleGroup3D(v, rocketDesign);
+        handle.group.visible = v.state !== 'gone';
+        handle.group.position.set(v.x, v.launchY ?? 0.05, v.z);
+        handle.group.rotation.y = -v.angle;
+        const pitch = ((v.uprightProgress ?? 0) * Math.PI) / 2;
+        handle.rocketPivot.rotation.z = pitch;
+        handle.rocketPivot.position.y = 0.35 + (v.uprightProgress ?? 0) * 0.44;
+        handle.sledGroup.visible = v.state !== 'igniting' && v.state !== 'launching' && v.state !== 'gone';
+        handle.arrowMesh.visible = v.state === 'lot' || v.state === 'exiting';
+        handle.flameGroup.visible = v.state === 'igniting' || v.state === 'launching';
+        handle.seatHeads.forEach((head, idx) => {
+          head.visible = idx < v.boarded;
+        });
+        sim.vehicleMeshes.set(v.id, handle);
+        root.add(handle.group);
+      }
+    }, [rocketDesign]);
 
     useEffect(() => {
       const container = mountRef.current;
@@ -1216,8 +1252,11 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
               if (root) {
                 for (const changed of [ub, match]) {
                   const oldHandle = sim.vehicleMeshes.get(changed.id);
-                  if (oldHandle) root.remove(oldHandle.group);
-                  const newHandle = createVehicleGroup3D(changed);
+                  if (oldHandle) {
+                    oldHandle.flameTex.dispose();
+                    root.remove(oldHandle.group);
+                  }
+                  const newHandle = createVehicleGroup3D(changed, propsRef.current.rocketDesign);
                   sim.vehicleMeshes.set(changed.id, newHandle);
                   root.add(newHandle.group);
                 }

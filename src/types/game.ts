@@ -4,6 +4,38 @@ export type BusColor = 'green' | 'cyan' | 'white' | 'orange' | 'yellow';
 
 export type VehicleSize = 'car' | 'van' | 'bus';
 
+export type RocketDesignId =
+  | 'candy'
+  | 'bubble'
+  | 'retro'
+  | 'shuttle'
+  | 'kitty'
+  | 'crown'
+  | 'twinjet'
+  | 'shark'
+  | 'saucer'
+  | 'starwand';
+
+export interface RocketDesignSpec {
+  id: RocketDesignId;
+  name: string;
+  tagline: string;
+  spriteIndex: number;
+}
+
+export const ROCKET_DESIGNS: RocketDesignSpec[] = [
+  { id: 'candy', name: 'Candy', tagline: 'Riveted porthole & crescent fins', spriteIndex: 0 },
+  { id: 'bubble', name: 'Bubble Pod', tagline: 'Crystal cockpit dome & triple jets', spriteIndex: 1 },
+  { id: 'retro', name: 'Retro Star', tagline: 'Antenna tip & glowing tripod pods', spriteIndex: 2 },
+  { id: 'shuttle', name: 'Shuttle', tagline: 'Delta wings & twin side boosters', spriteIndex: 3 },
+  { id: 'kitty', name: 'Kitty Pod', tagline: 'Cat-ear fins & wide visor glass', spriteIndex: 4 },
+  { id: 'crown', name: 'Royal Crown', tagline: 'Golden crown & jewel gem window', spriteIndex: 5 },
+  { id: 'twinjet', name: 'Twin Jet', tagline: 'Outrigger wing jets & bubble canopy', spriteIndex: 6 },
+  { id: 'shark', name: 'Shark Fin', tagline: 'Curved shark crest & striped tail', spriteIndex: 7 },
+  { id: 'saucer', name: 'UFO Saucer', tagline: 'Neon saucer ring & tripod boosters', spriteIndex: 8 },
+  { id: 'starwand', name: 'Star Crest', tagline: 'Star-tipped wings & crystal nose', spriteIndex: 9 },
+];
+
 export interface ColorPalette {
   id: BusColor;
   label: string;

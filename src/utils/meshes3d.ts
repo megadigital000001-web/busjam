@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BusColor, COLOR_PALETTES, Passenger, Slot, Vehicle } from '../types/game';
+import { BusColor, COLOR_PALETTES, Passenger, RocketDesignId, Slot, Vehicle } from '../types/game';
 import {
   ActiveOverpass3D,
   ActiveRoadGeometry3D,
@@ -784,7 +784,7 @@ export interface EnvironmentHandles {
   launchPads: LaunchPadHandle[];
 }
 
-function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture {
+export function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
@@ -1152,34 +1152,124 @@ export interface VehicleMeshHandle {
   hitbox: THREE.Mesh;
 }
 
-export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
+interface RocketAccentColors {
+  body: string;
+  accent: string;
+  trim: string;
+  glass: string;
+  glassEmissive: string;
+}
+
+const ROCKET_ACCENTS: Record<BusColor, RocketAccentColors> = {
+  green: {
+    body: '#8CE626',
+    accent: '#0B9E47',
+    trim: '#067A35',
+    glass: '#47E3FF',
+    glassEmissive: '#0284C7',
+  },
+  cyan: {
+    body: '#22D6FF',
+    accent: '#0062FF',
+    trim: '#0046C7',
+    glass: '#5EEBFF',
+    glassEmissive: '#0EA5E9',
+  },
+  white: {
+    body: '#F8FAFC',
+    accent: '#3B527A',
+    trim: '#94A3B8',
+    glass: '#47D7FF',
+    glassEmissive: '#0284C7',
+  },
+  orange: {
+    body: '#FF8A1F',
+    accent: '#DB3814',
+    trim: '#B2270A',
+    glass: '#47E3FF',
+    glassEmissive: '#0284C7',
+  },
+  yellow: {
+    body: '#FFE026',
+    accent: '#D98200',
+    trim: '#B36500',
+    glass: '#47E3FF',
+    glassEmissive: '#0284C7',
+  },
+};
+
+export function createVehicleGroup3D(
+  v: Vehicle,
+  design: RocketDesignId = 'candy'
+): VehicleMeshHandle {
   const pal = COLOR_PALETTES[v.color];
+  const rPal = ROCKET_ACCENTS[v.color];
   const group = new THREE.Group();
 
   const w = v.width;
   const d = v.depth;
 
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: pal.body,
-    roughness: 0.28,
-    metalness: 0.12,
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: rPal.body,
+    roughness: 0.2,
+    metalness: 0.05,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
   });
-  const bodyDarkMat = new THREE.MeshStandardMaterial({
-    color: pal.bodyDark,
-    roughness: 0.36,
-    metalness: 0.16,
+  const accentMat = new THREE.MeshPhysicalMaterial({
+    color: rPal.accent,
+    roughness: 0.22,
+    metalness: 0.08,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.12,
   });
-  const noseMat = new THREE.MeshStandardMaterial({
-    color: pal.roof,
-    roughness: 0.24,
+  const trimMat = new THREE.MeshPhysicalMaterial({
+    color: rPal.trim,
+    roughness: 0.26,
     metalness: 0.1,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.16,
   });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x0f2547,
-    emissive: 0x1e40af,
-    emissiveIntensity: 0.35,
-    roughness: 0.12,
-    metalness: 0.35,
+  const goldMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfacc15,
+    roughness: 0.22,
+    metalness: 0.42,
+    clearcoat: 0.85,
+  });
+  const earPinkMat = new THREE.MeshPhysicalMaterial({
+    color: 0xfda4af,
+    roughness: 0.28,
+    clearcoat: 0.7,
+  });
+  const glowOrbMat = new THREE.MeshStandardMaterial({
+    color: 0xa7f3d0,
+    emissive: 0x34d399,
+    emissiveIntensity: 0.95,
+    roughness: 0.15,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: rPal.glass,
+    emissive: rPal.glassEmissive,
+    emissiveIntensity: 0.48,
+    roughness: 0.08,
+    metalness: 0.1,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+  });
+  const crystalDomeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbae6fd,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.22,
+    roughness: 0.05,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.78,
+  });
+  const shineMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.72,
   });
   const sledMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
@@ -1188,15 +1278,16 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
   });
   const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
   const nozzleMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.42,
-    metalness: 0.65,
+    color: 0x3f4756,
+    roughness: 0.34,
+    metalness: 0.72,
   });
+  const nozzleCoreMat = new THREE.MeshBasicMaterial({ color: 0x0b1220 });
 
   // 1. Mobile Wheeled Transporter Sled (stays flat on ground until rocket stands upright!)
   const sledGroup = new THREE.Group();
-  const sledW = w * 0.78;
-  const sledD = d * 0.74;
+  const sledW = w * 0.68;
+  const sledD = d * 0.66;
   const sledDeck = new THREE.Mesh(
     new THREE.ExtrudeGeometry(createRoundedRectShape(sledW, sledD, 0.08), {
       depth: 0.06,
@@ -1218,12 +1309,12 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
   }
 
   // 4 Transporter Wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.065, 10);
+  const wheelGeo = new THREE.CylinderGeometry(0.085, 0.085, 0.06, 10);
   const wheelPositions = [
-    [sledW * 0.32, 0.09, sledD * 0.5],
-    [sledW * 0.32, 0.09, -sledD * 0.5],
-    [-sledW * 0.32, 0.09, sledD * 0.5],
-    [-sledW * 0.32, 0.09, -sledD * 0.5],
+    [sledW * 0.32, 0.085, sledD * 0.5],
+    [sledW * 0.32, 0.085, -sledD * 0.5],
+    [-sledW * 0.32, 0.085, sledD * 0.5],
+    [-sledW * 0.32, 0.085, -sledD * 0.5],
   ];
   for (const [wx, wy, wz] of wheelPositions) {
     const wh = new THREE.Mesh(wheelGeo, wheelMat);
@@ -1233,113 +1324,1083 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
   }
   group.add(sledGroup);
 
-  // 2. Sculpted 3D Cartoon Toy Rocket inside rocketPivot (rotates smoothly Z: 0 -> +PI/2 on Launch Pad!)
+  // 2. Sculpted 3D Rocket inside rocketPivot (rotates Z: 0 -> +PI/2 on Launch Pad!)
   const rocketPivot = new THREE.Group();
-  rocketPivot.position.set(0, 0.33, 0);
+  rocketPivot.position.set(0, 0.34, 0);
   const rocketBodyGroup = new THREE.Group();
   rocketPivot.add(rocketBodyGroup);
 
-  const rRad = d * 0.45;
-  const rLen = w * 0.96;
+  const rRad = d * 0.415;
+  const rLen = w * 0.99;
   const halfL = rLen * 0.5;
+  const finMat = v.color === 'white' ? trimMat : accentMat;
 
-  // Lathe profile along +Y, then rotated -PI/2 around Z so nose cone points +X!
-  const lathePts: THREE.Vector2[] = [
-    new THREE.Vector2(0.001, -halfL * 0.98),
-    new THREE.Vector2(rRad * 0.62, -halfL * 0.94),
-    new THREE.Vector2(rRad * 0.96, -halfL * 0.52),
-    new THREE.Vector2(rRad * 1.04, 0),
-    new THREE.Vector2(rRad * 0.96, halfL * 0.36),
-    new THREE.Vector2(rRad * 0.72, halfL * 0.68),
-    new THREE.Vector2(rRad * 0.34, halfL * 0.9),
-    new THREE.Vector2(0.001, halfL * 1.02),
-  ];
-  const hullGeo = new THREE.LatheGeometry(lathePts, 18);
-  hullGeo.rotateZ(-Math.PI / 2);
-  const hullMesh = new THREE.Mesh(hullGeo, bodyMat);
-  hullMesh.castShadow = true;
-  hullMesh.receiveShadow = true;
-  rocketBodyGroup.add(hullMesh);
+  let arrowY = rRad * 1.09;
+  let arrowX = halfL * 0.06;
+  let nozzleTipX = -halfL * 0.96;
 
-  // Nose Cone Collar Stripe Ring
-  const stripeGeo = new THREE.TorusGeometry(rRad * 0.87, 0.024, 8, 20);
-  stripeGeo.rotateY(Math.PI / 2);
-  const stripeMesh = new THREE.Mesh(stripeGeo, bodyDarkMat);
-  stripeMesh.position.set(halfL * 0.47, 0, 0);
-  rocketBodyGroup.add(stripeMesh);
+  if (design === 'bubble') {
+    // --- DESIGN 2: CHIBI BUBBLE EGG-POD (full elongated sleek span) ---
+    const podPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.86),
+      new THREE.Vector2(rRad * 0.72, -halfL * 0.82),
+      new THREE.Vector2(rRad * 1.04, -halfL * 0.44),
+      new THREE.Vector2(rRad * 1.10, -halfL * 0.02),
+      new THREE.Vector2(rRad * 0.96, halfL * 0.30),
+      new THREE.Vector2(0.001, halfL * 0.34),
+    ];
+    const podGeo = new THREE.LatheGeometry(podPts, 24);
+    podGeo.rotateZ(-Math.PI / 2);
+    const podMesh = new THREE.Mesh(podGeo, bodyMat);
+    podMesh.castShadow = true;
+    podMesh.receiveShadow = true;
+    rocketBodyGroup.add(podMesh);
 
-  // Glossy Nose Dome Tip
-  const noseTipPts: THREE.Vector2[] = [
-    new THREE.Vector2(rRad * 0.85, halfL * 0.49),
-    new THREE.Vector2(rRad * 0.69, halfL * 0.71),
-    new THREE.Vector2(rRad * 0.33, halfL * 0.92),
-    new THREE.Vector2(0.001, halfL * 1.03),
-  ];
-  const noseGeo = new THREE.LatheGeometry(noseTipPts, 16);
-  noseGeo.rotateZ(-Math.PI / 2);
-  const noseMesh = new THREE.Mesh(noseGeo, noseMat);
-  noseMesh.castShadow = true;
-  rocketBodyGroup.add(noseMesh);
+    const collarGeo = new THREE.TorusGeometry(rRad * 0.95, 0.048, 12, 24);
+    collarGeo.rotateY(Math.PI / 2);
+    const collarMesh = new THREE.Mesh(collarGeo, accentMat);
+    collarMesh.position.set(halfL * 0.28, 0, 0);
+    collarMesh.castShadow = true;
+    rocketBodyGroup.add(collarMesh);
 
-  // 3 Swept Tail Fins (Left, Right, and Dorsal Top) matching rocket_fleet_sprites!
-  const finShape = new THREE.Shape();
-  finShape.moveTo(0, 0);
-  finShape.lineTo(-rLen * 0.24, rRad * 0.98);
-  finShape.lineTo(-rLen * 0.34, rRad * 0.82);
-  finShape.lineTo(-rLen * 0.24, 0);
-  finShape.closePath();
+    const pilotCore = new THREE.Mesh(new THREE.SphereGeometry(rRad * 0.46, 14, 12), trimMat);
+    pilotCore.position.set(halfL * 0.36, 0, 0);
+    rocketBodyGroup.add(pilotCore);
 
-  const finGeo = new THREE.ExtrudeGeometry(finShape, {
-    depth: 0.036,
-    bevelEnabled: true,
-    bevelSize: 0.012,
-    bevelThickness: 0.012,
-  });
-  finGeo.translate(0, 0, -0.018);
+    // Translucent Crystal Bubble Canopy Dome extending to Nose Tip (+halfL * 1.00)
+    const domeGeo = new THREE.SphereGeometry(rRad * 0.88, 22, 16);
+    const domeMesh = new THREE.Mesh(domeGeo, crystalDomeMat);
+    domeMesh.position.set(halfL * 0.50, 0, 0);
+    domeMesh.scale.set(1.38, 0.92, 0.92);
+    rocketBodyGroup.add(domeMesh);
 
-  const finRotAngles = [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3];
-  for (const ang of finRotAngles) {
-    const finHolder = new THREE.Group();
-    finHolder.position.set(-halfL * 0.46, 0, 0);
-    finHolder.rotation.x = ang;
-    const finMesh = new THREE.Mesh(finGeo, bodyDarkMat);
-    finMesh.position.y = rRad * 0.65;
-    finMesh.castShadow = true;
-    finHolder.add(finMesh);
-    rocketBodyGroup.add(finHolder);
-  }
+    const domeShine = new THREE.Mesh(new THREE.SphereGeometry(rRad * 0.28, 10, 8), shineMat);
+    domeShine.position.set(halfL * 0.68, rRad * 0.50, rRad * 0.26);
+    domeShine.scale.set(1.5, 0.52, 0.85);
+    rocketBodyGroup.add(domeShine);
 
-  // Flared Engine Nozzle Bell at Aft (-X)
-  const nozzleGeo = new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.62, rLen * 0.14, 14);
-  nozzleGeo.rotateZ(-Math.PI / 2);
-  const nozzleMesh = new THREE.Mesh(nozzleGeo, nozzleMat);
-  nozzleMesh.position.set(-halfL * 0.98, 0, 0);
-  nozzleMesh.castShadow = true;
-  rocketBodyGroup.add(nozzleMesh);
+    const wingGeo = new THREE.SphereGeometry(rRad * 0.40, 12, 10);
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(wingGeo, finMat);
+      wing.position.set(-halfL * 0.16, -rRad * 0.06, side * rRad * 1.06);
+      wing.scale.set(1.45, 0.44, 0.72);
+      wing.rotation.y = side * 0.35;
+      wing.castShadow = true;
+      rocketBodyGroup.add(wing);
+    }
 
-  // Glowing Dark Blue Porthole Windows on Both Flanks & Dorsal Canopy
-  const portCount = v.size === 'car' ? 1 : v.size === 'van' ? 2 : 3;
-  const portRimGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.035, 12);
-  const portGlassGeo = new THREE.SphereGeometry(0.052, 10, 8);
-  for (let i = 0; i < portCount; i++) {
-    const px = -halfL * 0.16 + (portCount === 1 ? 0.08 : (i / (portCount - 1)) * halfL * 0.56);
+    const legGeo = new THREE.CylinderGeometry(rRad * 0.22, rRad * 0.27, rLen * 0.34, 12);
+    legGeo.rotateZ(-Math.PI / 2);
+    const footGeo = new THREE.CylinderGeometry(rRad * 0.22, rRad * 0.29, rLen * 0.08, 12);
+    footGeo.rotateZ(-Math.PI / 2);
+
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const h = new THREE.Group();
+      h.rotation.x = ang;
+      const leg = new THREE.Mesh(legGeo, finMat);
+      leg.position.set(-halfL * 0.72, rRad * 0.70, 0);
+      leg.castShadow = true;
+      const foot = new THREE.Mesh(footGeo, goldMat);
+      foot.position.set(-halfL * 0.92, rRad * 0.70, 0);
+      h.add(leg, foot);
+      rocketBodyGroup.add(h);
+    }
+
+    const centerNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.48, rLen * 0.14, 14),
+      nozzleMat
+    );
+    centerNozzle.rotation.z = -Math.PI / 2;
+    centerNozzle.position.set(-halfL * 0.90, 0, 0);
+    rocketBodyGroup.add(centerNozzle);
+
+    arrowX = -halfL * 0.04;
+    arrowY = rRad * 1.16;
+    nozzleTipX = -halfL * 0.98;
+  } else if (design === 'retro') {
+    // --- DESIGN 3: RETRO 1950s STARLINER ---
+    const retroPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.46, -halfL * 0.74),
+      new THREE.Vector2(rRad * 0.84, -halfL * 0.34),
+      new THREE.Vector2(rRad * 0.94, halfL * 0.06),
+      new THREE.Vector2(rRad * 0.82, halfL * 0.46),
+      new THREE.Vector2(rRad * 0.46, halfL * 0.74),
+      new THREE.Vector2(0.001, halfL * 0.92),
+    ];
+    const retroGeo = new THREE.LatheGeometry(retroPts, 22);
+    retroGeo.rotateZ(-Math.PI / 2);
+    const retroHull = new THREE.Mesh(retroGeo, bodyMat);
+    retroHull.castShadow = true;
+    retroHull.receiveShadow = true;
+    rocketBodyGroup.add(retroHull);
+
+    // Candy-Striped Two-Tone Nose Cone Band + Golden Ball Antenna
+    const noseCapPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, halfL * 0.56),
+      new THREE.Vector2(rRad * 0.74, halfL * 0.58),
+      new THREE.Vector2(rRad * 0.46, halfL * 0.76),
+      new THREE.Vector2(0.001, halfL * 0.94),
+    ];
+    const noseCapGeo = new THREE.LatheGeometry(noseCapPts, 20);
+    noseCapGeo.rotateZ(-Math.PI / 2);
+    rocketBodyGroup.add(new THREE.Mesh(noseCapGeo, accentMat));
+
+    const candyRing = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.62, 0.028, 8, 22),
+      goldMat
+    );
+    candyRing.rotation.y = Math.PI / 2;
+    candyRing.position.set(halfL * 0.62, 0, 0);
+    rocketBodyGroup.add(candyRing);
+
+    const antNeedle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.018, rLen * 0.14, 8),
+      trimMat
+    );
+    antNeedle.rotation.z = -Math.PI / 2;
+    antNeedle.position.set(halfL * 0.98, 0, 0);
+    const antOrb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), goldMat);
+    antOrb.position.set(halfL * 1.06, 0, 0);
+    rocketBodyGroup.add(antNeedle, antOrb);
+
+    // Double Aligned Porthole Windows on Both Upper Flanks
+    const pRimGeo = new THREE.TorusGeometry(0.088, 0.022, 8, 18);
+    const pGlassGeo = new THREE.SphereGeometry(0.072, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    for (const px of [-halfL * 0.08, halfL * 0.25]) {
+      for (const side of [-1, 1]) {
+        const ph = new THREE.Group();
+        ph.position.set(px, rRad * 0.38, side * rRad * 0.76);
+        ph.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3(0, 0.48, side * 0.88).normalize()
+        );
+        const rim = new THREE.Mesh(pRimGeo, finMat);
+        rim.rotation.x = Math.PI / 2;
+        const gl = new THREE.Mesh(pGlassGeo, glassMat);
+        gl.scale.y = 0.45;
+        ph.add(rim, gl);
+        rocketBodyGroup.add(ph);
+      }
+    }
+
+    // 3 Tall Arched Retro Tripod Legs ending in Glowing Mint Orbs
+    const legShape = new THREE.Shape();
+    legShape.moveTo(0, 0);
+    legShape.bezierCurveTo(-rLen * 0.08, rRad * 0.56, -rLen * 0.28, rRad * 0.80, -rLen * 0.46, rRad * 0.64);
+    legShape.bezierCurveTo(-rLen * 0.34, rRad * 0.52, -rLen * 0.24, rRad * 0.24, -rLen * 0.22, -0.02);
+    legShape.closePath();
+    const legGeo = new THREE.ExtrudeGeometry(legShape, {
+      depth: 0.036,
+      bevelEnabled: true,
+      bevelSize: 0.018,
+      bevelThickness: 0.018,
+      bevelSegments: 2,
+    });
+    legGeo.translate(0, 0, -0.018);
+    const orbGeo = new THREE.SphereGeometry(0.048, 10, 8);
+
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const h = new THREE.Group();
+      h.position.set(-halfL * 0.46, 0, 0);
+      h.rotation.x = ang;
+      const finM = new THREE.Mesh(legGeo, finMat);
+      finM.position.y = rRad * 0.48;
+      finM.castShadow = true;
+      const orbM = new THREE.Mesh(orbGeo, glowOrbMat);
+      orbM.position.set(-rLen * 0.46, rRad * 1.12, 0);
+      h.add(finM, orbM);
+      rocketBodyGroup.add(h);
+    }
+
+    const rNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.36, rRad * 0.48, rLen * 0.14, 16),
+      accentMat
+    );
+    rNozzle.rotation.z = -Math.PI / 2;
+    rNozzle.position.set(-halfL * 0.84, 0, 0);
+    rocketBodyGroup.add(rNozzle);
+
+    arrowX = halfL * 0.05;
+    arrowY = rRad * 0.98;
+    nozzleTipX = -halfL * 0.92;
+  } else if (design === 'shuttle') {
+    // --- DESIGN 4: MINI STAR-SHUTTLE ---
+    const shutPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.62, -halfL * 0.76),
+      new THREE.Vector2(rRad * 0.92, -halfL * 0.34),
+      new THREE.Vector2(rRad * 0.96, halfL * 0.24),
+      new THREE.Vector2(rRad * 0.74, halfL * 0.68),
+      new THREE.Vector2(rRad * 0.38, halfL * 0.92),
+      new THREE.Vector2(0.001, halfL * 1.02),
+    ];
+    const shutGeo = new THREE.LatheGeometry(shutPts, 22);
+    shutGeo.rotateZ(-Math.PI / 2);
+    const shutHull = new THREE.Mesh(shutGeo, bodyMat);
+    shutHull.castShadow = true;
+    shutHull.receiveShadow = true;
+    rocketBodyGroup.add(shutHull);
+
+    // Nose Cap Tip
+    const nosePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, halfL * 0.64),
+      new THREE.Vector2(rRad * 0.74, halfL * 0.66),
+      new THREE.Vector2(rRad * 0.40, halfL * 0.92),
+      new THREE.Vector2(0.001, halfL * 1.04),
+    ];
+    const noseGeo = new THREE.LatheGeometry(nosePts, 20);
+    noseGeo.rotateZ(-Math.PI / 2);
+    rocketBodyGroup.add(new THREE.Mesh(noseGeo, accentMat));
+
+    // Curved Glossy Cockpit Visor Windshield wrapping upper cabin
+    const visorGeo = new THREE.CylinderGeometry(
+      rRad * 0.85,
+      rRad * 0.95,
+      rLen * 0.20,
+      18,
+      1,
+      false,
+      -Math.PI * 0.38,
+      Math.PI * 0.76
+    );
+    visorGeo.rotateZ(-Math.PI / 2);
+    const visorMesh = new THREE.Mesh(visorGeo, glassMat);
+    visorMesh.position.set(halfL * 0.38, rRad * 0.14, 0);
+    rocketBodyGroup.add(visorMesh);
+
+    // Wide Swept Rounded Delta Wings on ±Z
+    const deltaShape = new THREE.Shape();
+    deltaShape.moveTo(halfL * 0.32, 0);
+    deltaShape.bezierCurveTo(halfL * 0.05, rRad * 0.45, -halfL * 0.45, rRad * 1.06, -halfL * 0.74, rRad * 0.98);
+    deltaShape.lineTo(-halfL * 0.78, 0);
+    deltaShape.closePath();
+
+    const deltaGeo = new THREE.ExtrudeGeometry(deltaShape, {
+      depth: 0.048,
+      bevelEnabled: true,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+      bevelSegments: 2,
+    });
+    deltaGeo.translate(0, 0, -0.024);
+
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(deltaGeo, accentMat);
+      wing.rotation.x = (side * Math.PI) / 2;
+      wing.position.set(0, -rRad * 0.12, side * rRad * 0.48);
+      wing.castShadow = true;
+      rocketBodyGroup.add(wing);
+
+      // Twin Cylindrical Strap-On Side Booster Pods
+      const podX = -halfL * 0.24;
+      const podZ = side * rRad * 0.94;
+      const podCyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.24, rRad * 0.24, rLen * 0.56, 12),
+        finMat
+      );
+      podCyl.rotation.z = -Math.PI / 2;
+      podCyl.position.set(podX, 0.02, podZ);
+      podCyl.castShadow = true;
+      const podCone = new THREE.Mesh(
+        new THREE.ConeGeometry(rRad * 0.24, rLen * 0.16, 12),
+        accentMat
+      );
+      podCone.rotation.z = -Math.PI / 2;
+      podCone.position.set(podX + rLen * 0.36, 0.02, podZ);
+      const podBell = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.18, rRad * 0.25, rLen * 0.08, 10),
+        goldMat
+      );
+      podBell.rotation.z = -Math.PI / 2;
+      podBell.position.set(podX - rLen * 0.31, 0.02, podZ);
+      rocketBodyGroup.add(podCyl, podCone, podBell);
+    }
+
+    // Cute Dorsal Vertical Tail Fin (+Y Aft)
+    const tailShape = new THREE.Shape();
+    tailShape.moveTo(0, 0);
+    tailShape.bezierCurveTo(-rLen * 0.12, rRad * 0.54, -rLen * 0.26, rRad * 0.72, -rLen * 0.36, rRad * 0.60);
+    tailShape.lineTo(-rLen * 0.30, 0);
+    tailShape.closePath();
+    const tailGeo = new THREE.ExtrudeGeometry(tailShape, {
+      depth: 0.04,
+      bevelEnabled: true,
+      bevelSize: 0.016,
+      bevelThickness: 0.016,
+    });
+    tailGeo.translate(0, 0, -0.02);
+    const tailFin = new THREE.Mesh(tailGeo, accentMat);
+    tailFin.position.set(-halfL * 0.44, rRad * 0.58, 0);
+    tailFin.castShadow = true;
+    rocketBodyGroup.add(tailFin);
+
+    const sNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.50, rLen * 0.12, 16),
+      nozzleMat
+    );
+    sNozzle.rotation.z = -Math.PI / 2;
+    sNozzle.position.set(-halfL * 0.84, 0, 0);
+    rocketBodyGroup.add(sNozzle);
+
+    arrowX = halfL * 0.02;
+    arrowY = rRad * 1.04;
+    nozzleTipX = -halfL * 0.90;
+  } else if (design === 'kitty') {
+    // --- DESIGN 5: KITTY ASTRO-POD (elongated to full sleek proportions) ---
+    const kitPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.82),
+      new THREE.Vector2(rRad * 0.68, -halfL * 0.78),
+      new THREE.Vector2(rRad * 1.00, -halfL * 0.36),
+      new THREE.Vector2(rRad * 1.04, halfL * 0.26),
+      new THREE.Vector2(rRad * 0.92, halfL * 0.60),
+      new THREE.Vector2(0.001, halfL * 0.70),
+    ];
+    const kitGeo = new THREE.LatheGeometry(kitPts, 24);
+    kitGeo.rotateZ(-Math.PI / 2);
+    const kitHull = new THREE.Mesh(kitGeo, bodyMat);
+    kitHull.castShadow = true;
+    kitHull.receiveShadow = true;
+    rocketBodyGroup.add(kitHull);
+
+    const hoodPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, halfL * 0.50),
+      new THREE.Vector2(rRad * 0.96, halfL * 0.52),
+      new THREE.Vector2(rRad * 0.84, halfL * 0.80),
+      new THREE.Vector2(rRad * 0.48, halfL * 0.98),
+      new THREE.Vector2(0.001, halfL * 1.04),
+    ];
+    const hoodGeo = new THREE.LatheGeometry(hoodPts, 24);
+    hoodGeo.rotateZ(-Math.PI / 2);
+    rocketBodyGroup.add(new THREE.Mesh(hoodGeo, accentMat));
+
+    const earShape = new THREE.Shape();
+    earShape.moveTo(-0.08, 0);
+    earShape.quadraticCurveTo(0, 0.22, 0.08, 0);
+    earShape.closePath();
+    const earGeo = new THREE.ExtrudeGeometry(earShape, {
+      depth: 0.04,
+      bevelEnabled: true,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+      bevelSegments: 2,
+    });
+    earGeo.translate(0, 0, -0.02);
+
+    const innerEarShape = new THREE.Shape();
+    innerEarShape.moveTo(-0.044, 0.02);
+    innerEarShape.quadraticCurveTo(0, 0.145, 0.044, 0.02);
+    innerEarShape.closePath();
+    const innerEarGeo = new THREE.ExtrudeGeometry(innerEarShape, {
+      depth: 0.056,
+      bevelEnabled: false,
+    });
+    innerEarGeo.translate(0, 0, -0.028);
+
+    for (const side of [-1, 1]) {
+      const earHolder = new THREE.Group();
+      earHolder.position.set(halfL * 0.72, rRad * 0.56, side * rRad * 0.54);
+      earHolder.rotation.y = Math.PI / 2;
+      earHolder.rotation.z = -side * 0.44;
+      earHolder.rotation.x = 0.24;
+      const outerEar = new THREE.Mesh(earGeo, accentMat);
+      outerEar.castShadow = true;
+      const innerEar = new THREE.Mesh(innerEarGeo, earPinkMat);
+      earHolder.add(outerEar, innerEar);
+      rocketBodyGroup.add(earHolder);
+    }
+
+    for (const side of [-1, 1]) {
+      const visorHolder = new THREE.Group();
+      visorHolder.position.set(halfL * 0.14, rRad * 0.44, side * rRad * 0.84);
+      visorHolder.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.46, side * 0.888).normalize()
+      );
+      const pillRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.145, 0.028, 10, 22),
+        goldMat
+      );
+      pillRim.rotation.x = Math.PI / 2;
+      pillRim.scale.set(1.25, 0.86, 1);
+      const pillGlass = new THREE.Mesh(
+        new THREE.SphereGeometry(0.125, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        glassMat
+      );
+      pillGlass.scale.set(1.25, 0.42, 0.86);
+      const pillShine = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 6), shineMat);
+      pillShine.position.set(0.04, 0.045, side * 0.02);
+      pillShine.scale.set(1.4, 0.45, 0.8);
+      visorHolder.add(pillRim, pillGlass, pillShine);
+      rocketBodyGroup.add(visorHolder);
+    }
+
+    const podFinGeo = new THREE.SphereGeometry(rRad * 0.36, 12, 10);
+    for (const side of [-1, 1]) {
+      const pf = new THREE.Mesh(podFinGeo, finMat);
+      pf.position.set(-halfL * 0.48, -rRad * 0.06, side * rRad * 0.94);
+      pf.scale.set(1.4, 0.46, 0.68);
+      pf.rotation.y = side * 0.35;
+      pf.castShadow = true;
+      rocketBodyGroup.add(pf);
+    }
+
+    const kCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.56, 0.042, 10, 20),
+      goldMat
+    );
+    kCollar.rotation.y = Math.PI / 2;
+    kCollar.position.set(-halfL * 0.80, 0, 0);
+    const kNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.46, rRad * 0.64, rLen * 0.16, 18),
+      nozzleMat
+    );
+    kNozzle.rotation.z = -Math.PI / 2;
+    kNozzle.position.set(-halfL * 0.90, 0, 0);
+    const kLip = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.62, 0.032, 10, 20),
+      goldMat
+    );
+    kLip.rotation.y = Math.PI / 2;
+    kLip.position.set(-halfL * 0.98, 0, 0);
+    rocketBodyGroup.add(kCollar, kNozzle, kLip);
+
+    arrowX = halfL * 0.04;
+    arrowY = rRad * 1.12;
+    nozzleTipX = -halfL * 1.00;
+  } else if (design === 'crown') {
+    // --- DESIGN 6: ROYAL CROWN CRUISER ---
+    const crPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.84),
+      new THREE.Vector2(rRad * 0.54, -halfL * 0.80),
+      new THREE.Vector2(rRad * 0.94, -halfL * 0.34),
+      new THREE.Vector2(rRad * 0.98, halfL * 0.42),
+      new THREE.Vector2(rRad * 0.82, halfL * 0.72),
+      new THREE.Vector2(rRad * 0.52, halfL * 0.94),
+      new THREE.Vector2(0.001, halfL * 1.04),
+    ];
+    const crGeo = new THREE.LatheGeometry(crPts, 24);
+    crGeo.rotateZ(-Math.PI / 2);
+    const crHull = new THREE.Mesh(crGeo, bodyMat);
+    crHull.castShadow = true;
+    crHull.receiveShadow = true;
+    rocketBodyGroup.add(crHull);
+
+    // Shiny Golden Crown Collar wrapping forward shoulder with 6 Crown Spikes & Gold Orbs
+    const crownBand = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.90, 0.048, 10, 24),
+      goldMat
+    );
+    crownBand.rotation.y = Math.PI / 2;
+    crownBand.position.set(halfL * 0.48, 0, 0);
+    rocketBodyGroup.add(crownBand);
+
+    const spikeGeo = new THREE.ConeGeometry(rRad * 0.22, rLen * 0.14, 6);
+    spikeGeo.rotateZ(-Math.PI / 2);
+    const crownBallGeo = new THREE.SphereGeometry(0.036, 8, 6);
+    for (let k = 0; k < 6; k++) {
+      const ka = (k / 6) * Math.PI * 2;
+      const sh = new THREE.Group();
+      sh.rotation.x = ka;
+      const spike = new THREE.Mesh(spikeGeo, goldMat);
+      spike.position.set(halfL * 0.56, rRad * 0.92, 0);
+      spike.rotation.z = -0.18;
+      const ball = new THREE.Mesh(crownBallGeo, goldMat);
+      ball.position.set(halfL * 0.64, rRad * 0.94, 0);
+      sh.add(spike, ball);
+      rocketBodyGroup.add(sh);
+    }
+
+    // Jewel-like Royal Hexagonal Gem Cockpit Windows on Both Upper Flanks
+    const gemRimGeo = new THREE.CylinderGeometry(0.145, 0.145, 0.045, 6);
+    const gemCoreGeo = new THREE.OctahedronGeometry(0.105, 0);
+    for (const side of [-1, 1]) {
+      const gh = new THREE.Group();
+      gh.position.set(halfL * 0.04, rRad * 0.42, side * rRad * 0.84);
+      gh.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.46, side * 0.888).normalize()
+      );
+      const gRim = new THREE.Mesh(gemRimGeo, goldMat);
+      const gCore = new THREE.Mesh(gemCoreGeo, glassMat);
+      gCore.scale.set(1.05, 0.5, 1.05);
+      gh.add(gRim, gCore);
+      rocketBodyGroup.add(gh);
+    }
+
+    // Swept Curved Wings + Gold-Banded Thruster Bell
+    const cFinShape = new THREE.Shape();
+    cFinShape.moveTo(0, 0);
+    cFinShape.bezierCurveTo(-rLen * 0.06, rRad * 0.48, -rLen * 0.24, rRad * 0.72, -rLen * 0.40, rRad * 0.54);
+    cFinShape.bezierCurveTo(-rLen * 0.26, rRad * 0.36, -rLen * 0.22, rRad * 0.14, -rLen * 0.24, -0.02);
+    cFinShape.closePath();
+    const cFinGeo = new THREE.ExtrudeGeometry(cFinShape, {
+      depth: 0.042,
+      bevelEnabled: true,
+      bevelSize: 0.02,
+      bevelThickness: 0.02,
+    });
+    cFinGeo.translate(0, 0, -0.021);
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const fh = new THREE.Group();
+      fh.position.set(-halfL * 0.48, 0, 0);
+      fh.rotation.x = ang;
+      const fm = new THREE.Mesh(cFinGeo, finMat);
+      fm.position.y = rRad * 0.54;
+      fm.castShadow = true;
+      fh.add(fm);
+      rocketBodyGroup.add(fh);
+    }
+
+    const crNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.42, rRad * 0.58, rLen * 0.16, 18),
+      goldMat
+    );
+    crNozzle.rotation.z = -Math.PI / 2;
+    crNozzle.position.set(-halfL * 0.90, 0, 0);
+    const crBand = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.52, 0.036, 8, 20),
+      accentMat
+    );
+    crBand.rotation.y = Math.PI / 2;
+    crBand.position.set(-halfL * 0.80, 0, 0);
+    rocketBodyGroup.add(crNozzle, crBand);
+
+    arrowX = halfL * 0.04;
+    arrowY = rRad * 1.06;
+    nozzleTipX = -halfL * 0.99;
+  } else if (design === 'twinjet') {
+    // --- DESIGN 7: TWIN-POD ASTRO-JET ---
+    const tjPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.82),
+      new THREE.Vector2(rRad * 0.48, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.88, -halfL * 0.28),
+      new THREE.Vector2(rRad * 0.92, halfL * 0.24),
+      new THREE.Vector2(rRad * 0.66, halfL * 0.74),
+      new THREE.Vector2(0.001, halfL * 1.04),
+    ];
+    const tjGeo = new THREE.LatheGeometry(tjPts, 22);
+    tjGeo.rotateZ(-Math.PI / 2);
+    const tjHull = new THREE.Mesh(tjGeo, bodyMat);
+    tjHull.castShadow = true;
+    tjHull.receiveShadow = true;
+    rocketBodyGroup.add(tjHull);
+
+    const tjNosePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, halfL * 0.68),
+      new THREE.Vector2(rRad * 0.66, halfL * 0.70),
+      new THREE.Vector2(0.001, halfL * 1.05),
+    ];
+    const tjNoseGeo = new THREE.LatheGeometry(tjNosePts, 18);
+    tjNoseGeo.rotateZ(-Math.PI / 2);
+    rocketBodyGroup.add(new THREE.Mesh(tjNoseGeo, accentMat));
+
+    // Sleek Elongated Oval Cockpit Canopy along Upper Dorsal Flanks
+    for (const side of [-1, 1]) {
+      const ch = new THREE.Group();
+      ch.position.set(halfL * 0.22, rRad * 0.46, side * rRad * 0.66);
+      ch.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.56, side * 0.828).normalize()
+      );
+      const ovalRim = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.024, 8, 20), trimMat);
+      ovalRim.rotation.x = Math.PI / 2;
+      ovalRim.scale.set(1.65, 0.72, 1);
+      const ovalGlass = new THREE.Mesh(
+        new THREE.SphereGeometry(0.118, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        glassMat
+      );
+      ovalGlass.scale.set(1.65, 0.38, 0.72);
+      ch.add(ovalRim, ovalGlass);
+      rocketBodyGroup.add(ch);
+    }
+
+    // Arched Wing Struts Holding Twin Outrigger Wing-Tip Jet Pods on ±Z
+    const strutShape = new THREE.Shape();
+    strutShape.moveTo(-halfL * 0.16, 0);
+    strutShape.quadraticCurveTo(-halfL * 0.42, rRad * 0.72, -halfL * 0.68, rRad * 0.72);
+    strutShape.lineTo(-halfL * 0.74, rRad * 0.24);
+    strutShape.lineTo(-halfL * 0.58, 0);
+    strutShape.closePath();
+    const strutGeo = new THREE.ExtrudeGeometry(strutShape, {
+      depth: 0.04,
+      bevelEnabled: true,
+      bevelSize: 0.015,
+      bevelThickness: 0.015,
+    });
+    strutGeo.translate(0, 0, -0.02);
+
+    for (const side of [-1, 1]) {
+      const strut = new THREE.Mesh(strutGeo, finMat);
+      strut.rotation.x = (side * Math.PI) / 2;
+      strut.position.set(0, -rRad * 0.08, side * rRad * 0.44);
+      strut.castShadow = true;
+      rocketBodyGroup.add(strut);
+
+      const podZ = side * rRad * 1.12;
+      const podX = -halfL * 0.44;
+      const jetBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.22, rRad * 0.22, rLen * 0.36, 12),
+        bodyMat
+      );
+      jetBody.rotation.z = -Math.PI / 2;
+      jetBody.position.set(podX, -rRad * 0.06, podZ);
+      jetBody.castShadow = true;
+      const jetTip = new THREE.Mesh(new THREE.ConeGeometry(rRad * 0.22, rLen * 0.14, 12), accentMat);
+      jetTip.rotation.z = -Math.PI / 2;
+      jetTip.position.set(podX + rLen * 0.25, -rRad * 0.06, podZ);
+      const jetBell = new THREE.Mesh(
+        new THREE.CylinderGeometry(rRad * 0.15, rRad * 0.22, rLen * 0.07, 10),
+        nozzleMat
+      );
+      jetBell.rotation.z = -Math.PI / 2;
+      jetBell.position.set(podX - rLen * 0.21, -rRad * 0.06, podZ);
+      rocketBodyGroup.add(jetBody, jetTip, jetBell);
+    }
+
+    const tjNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.56, rLen * 0.16, 16),
+      accentMat
+    );
+    tjNozzle.rotation.z = -Math.PI / 2;
+    tjNozzle.position.set(-halfL * 0.90, 0, 0);
+    rocketBodyGroup.add(tjNozzle);
+
+    arrowX = halfL * 0.04;
+    arrowY = rRad * 1.00;
+    nozzleTipX = -halfL * 0.99;
+  } else if (design === 'shark') {
+    // --- DESIGN 8: PLAYFUL SHARK-FIN ROCKET ---
+    const shPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.80),
+      new THREE.Vector2(rRad * 0.58, -halfL * 0.76),
+      new THREE.Vector2(rRad * 0.96, -halfL * 0.32),
+      new THREE.Vector2(rRad * 1.00, halfL * 0.22),
+      new THREE.Vector2(rRad * 0.82, halfL * 0.56),
+      new THREE.Vector2(0.001, halfL * 0.66),
+    ];
+    const shGeo = new THREE.LatheGeometry(shPts, 24);
+    shGeo.rotateZ(-Math.PI / 2);
+    const shHull = new THREE.Mesh(shGeo, bodyMat);
+    shHull.castShadow = true;
+    shHull.receiveShadow = true;
+    rocketBodyGroup.add(shHull);
+
+    // Swept Hooked Shark-Fin Nose Cone (+X) curving upward!
+    const shNoseShape = new THREE.Shape();
+    shNoseShape.moveTo(halfL * 0.44, -rRad * 0.78);
+    shNoseShape.quadraticCurveTo(halfL * 0.84, -rRad * 0.48, halfL * 1.06, rRad * 0.38);
+    shNoseShape.quadraticCurveTo(halfL * 0.72, rRad * 0.78, halfL * 0.44, rRad * 0.82);
+    shNoseShape.closePath();
+    const shNoseGeo = new THREE.ExtrudeGeometry(shNoseShape, {
+      depth: rRad * 1.12,
+      bevelEnabled: true,
+      bevelSize: rRad * 0.26,
+      bevelThickness: rRad * 0.26,
+      bevelSegments: 3,
+    });
+    shNoseGeo.translate(0, 0, -rRad * 0.56);
+    const shNoseMesh = new THREE.Mesh(shNoseGeo, accentMat);
+    shNoseMesh.castShadow = true;
+    rocketBodyGroup.add(shNoseMesh);
+
+    // Contrast Ring under Shark Nose
+    const shCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.86, 0.036, 8, 22),
+      goldMat
+    );
+    shCollar.rotation.y = Math.PI / 2;
+    shCollar.position.set(halfL * 0.46, 0, 0);
+    rocketBodyGroup.add(shCollar);
+
+    // Big Cyclops Lens Portholes on Both Upper Flanks
+    const cyRimGeo = new THREE.TorusGeometry(0.15, 0.03, 10, 22);
+    const cyGlassGeo = new THREE.SphereGeometry(0.132, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    for (const side of [-1, 1]) {
+      const ch = new THREE.Group();
+      ch.position.set(halfL * 0.06, rRad * 0.40, side * rRad * 0.84);
+      ch.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.45, side * 0.89).normalize()
+      );
+      const rim = new THREE.Mesh(cyRimGeo, trimMat);
+      rim.rotation.x = Math.PI / 2;
+      const glass = new THREE.Mesh(cyGlassGeo, glassMat);
+      glass.scale.y = 0.52;
+      ch.add(rim, glass);
+      rocketBodyGroup.add(ch);
+    }
+
+    // Swept Fins + Striped Booster Skirt
+    const sfShape = new THREE.Shape();
+    sfShape.moveTo(0, 0);
+    sfShape.bezierCurveTo(-rLen * 0.08, rRad * 0.50, -rLen * 0.26, rRad * 0.72, -rLen * 0.40, rRad * 0.52);
+    sfShape.lineTo(-rLen * 0.24, -0.02);
+    sfShape.closePath();
+    const sfGeo = new THREE.ExtrudeGeometry(sfShape, {
+      depth: 0.04,
+      bevelEnabled: true,
+      bevelSize: 0.018,
+      bevelThickness: 0.018,
+    });
+    sfGeo.translate(0, 0, -0.02);
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const fh = new THREE.Group();
+      fh.position.set(-halfL * 0.48, 0, 0);
+      fh.rotation.x = ang;
+      const fm = new THREE.Mesh(sfGeo, finMat);
+      fm.position.y = rRad * 0.54;
+      fh.add(fm);
+      rocketBodyGroup.add(fh);
+    }
+
+    const skirtA = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.46, rRad * 0.56, rLen * 0.08, 16),
+      goldMat
+    );
+    skirtA.rotation.z = -Math.PI / 2;
+    skirtA.position.set(-halfL * 0.84, 0, 0);
+    const skirtB = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.56, rRad * 0.64, rLen * 0.08, 16),
+      trimMat
+    );
+    skirtB.rotation.z = -Math.PI / 2;
+    skirtB.position.set(-halfL * 0.92, 0, 0);
+    rocketBodyGroup.add(skirtA, skirtB);
+
+    arrowX = halfL * 0.02;
+    arrowY = rRad * 1.07;
+    nozzleTipX = -halfL * 0.97;
+  } else if (design === 'saucer') {
+    // --- DESIGN 9: CUTE UFO SAUCER HYBRID ---
+    const ufoPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.84),
+      new THREE.Vector2(rRad * 0.68, -halfL * 0.80),
+      new THREE.Vector2(rRad * 0.96, -halfL * 0.32),
+      new THREE.Vector2(rRad * 0.92, halfL * 0.34),
+      new THREE.Vector2(0.001, halfL * 0.40),
+    ];
+    const ufoGeo = new THREE.LatheGeometry(ufoPts, 22);
+    ufoGeo.rotateZ(-Math.PI / 2);
+    const ufoHull = new THREE.Mesh(ufoGeo, bodyMat);
+    ufoHull.castShadow = true;
+    rocketBodyGroup.add(ufoHull);
+
+    // Wide Orbiting UFO Saucer Disc Ring around Forward Waist!
+    const discGeo = new THREE.CylinderGeometry(rRad * 1.24, rRad * 1.24, rLen * 0.11, 24);
+    discGeo.rotateZ(-Math.PI / 2);
+    const discMesh = new THREE.Mesh(discGeo, finMat);
+    discMesh.position.set(halfL * 0.24, 0, 0);
+    discMesh.castShadow = true;
+    rocketBodyGroup.add(discMesh);
+
+    const glowRim = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 1.24, 0.036, 10, 26),
+      glowOrbMat
+    );
+    glowRim.rotation.y = Math.PI / 2;
+    glowRim.position.set(halfL * 0.24, 0, 0);
+    rocketBodyGroup.add(glowRim);
+
+    const studdedBand = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.94, 0.044, 10, 22),
+      goldMat
+    );
+    studdedBand.rotation.y = Math.PI / 2;
+    studdedBand.position.set(halfL * 0.38, 0, 0);
+    rocketBodyGroup.add(studdedBand);
+
+    // Translucent Crystal Dome Top extending to +halfL * 0.98
+    const domeMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(rRad * 0.82, 20, 14),
+      crystalDomeMat
+    );
+    domeMesh.position.set(halfL * 0.56, 0, 0);
+    domeMesh.scale.set(1.22, 0.92, 0.92);
+    rocketBodyGroup.add(domeMesh);
+
+    // 3 Chunky Flared Tripod Booster Legs Underneath
+    const tripGeo = new THREE.CylinderGeometry(rRad * 0.22, rRad * 0.30, rLen * 0.36, 12);
+    tripGeo.rotateZ(-Math.PI / 2);
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const th = new THREE.Group();
+      th.rotation.x = ang;
+      const leg = new THREE.Mesh(tripGeo, bodyMat);
+      leg.position.set(-halfL * 0.72, rRad * 0.74, 0);
+      leg.rotation.z = 0.22;
+      leg.castShadow = true;
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(rRad * 0.24, 10, 8), goldMat);
+      cap.position.set(-halfL * 0.90, rRad * 0.80, 0);
+      th.add(leg, cap);
+      rocketBodyGroup.add(th);
+    }
+
+    const uNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.36, rRad * 0.48, rLen * 0.14, 14),
+      nozzleMat
+    );
+    uNozzle.rotation.z = -Math.PI / 2;
+    uNozzle.position.set(-halfL * 0.90, 0, 0);
+    rocketBodyGroup.add(uNozzle);
+
+    arrowX = halfL * 0.24;
+    arrowY = rRad * 1.32;
+    nozzleTipX = -halfL * 0.98;
+  } else if (design === 'starwand') {
+    // --- DESIGN 10: MAGICAL STAR-CREST ROCKET ---
+    const swPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.82),
+      new THREE.Vector2(rRad * 0.52, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.94, -halfL * 0.30),
+      new THREE.Vector2(rRad * 0.96, halfL * 0.28),
+      new THREE.Vector2(rRad * 0.78, halfL * 0.62),
+      new THREE.Vector2(0.001, halfL * 0.72),
+    ];
+    const swGeo = new THREE.LatheGeometry(swPts, 24);
+    swGeo.rotateZ(-Math.PI / 2);
+    const swHull = new THREE.Mesh(swGeo, bodyMat);
+    swHull.castShadow = true;
+    swHull.receiveShadow = true;
+    rocketBodyGroup.add(swHull);
+
+    // Faceted Crystalline Jewel Nose Cone (+X)
+    const gemNose = new THREE.Mesh(
+      new THREE.ConeGeometry(rRad * 0.78, rLen * 0.26, 6),
+      glassMat
+    );
+    gemNose.rotation.z = -Math.PI / 2;
+    gemNose.position.set(halfL * 0.82, 0, 0);
+    gemNose.castShadow = true;
+    const gemCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(rRad * 0.78, 0.036, 8, 22),
+      goldMat
+    );
+    gemCollar.rotation.y = Math.PI / 2;
+    gemCollar.position.set(halfL * 0.62, 0, 0);
+    rocketBodyGroup.add(gemNose, gemCollar);
+
+    // Golden-Rimmed Diamond Cockpit Windows on Upper Flanks
+    const diaRimGeo = new THREE.CylinderGeometry(0.145, 0.145, 0.04, 4);
+    const diaCoreGeo = new THREE.OctahedronGeometry(0.115, 0);
+    for (const side of [-1, 1]) {
+      const dh = new THREE.Group();
+      dh.position.set(halfL * 0.08, rRad * 0.42, side * rRad * 0.82);
+      dh.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.46, side * 0.888).normalize()
+      );
+      const dRim = new THREE.Mesh(diaRimGeo, goldMat);
+      dRim.scale.set(1.35, 1, 0.85);
+      const dGlass = new THREE.Mesh(diaCoreGeo, glassMat);
+      dGlass.scale.set(1.35, 0.46, 0.85);
+      dh.add(dRim, dGlass);
+      rocketBodyGroup.add(dh);
+    }
+
+    // Crescent Wing Fins Tipped with Golden Star Badges
+    const starShape = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      const rad = i % 2 === 0 ? 0.095 : 0.044;
+      if (i === 0) starShape.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else starShape.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    starShape.closePath();
+    const starGeo = new THREE.ExtrudeGeometry(starShape, {
+      depth: 0.036,
+      bevelEnabled: false,
+    });
+    starGeo.translate(0, 0, -0.018);
+
+    const wShape = new THREE.Shape();
+    wShape.moveTo(0, 0);
+    wShape.bezierCurveTo(-rLen * 0.08, rRad * 0.48, -rLen * 0.24, rRad * 0.70, -rLen * 0.42, rRad * 0.56);
+    wShape.lineTo(-rLen * 0.25, -0.02);
+    wShape.closePath();
+    const wGeo = new THREE.ExtrudeGeometry(wShape, {
+      depth: 0.04,
+      bevelEnabled: true,
+      bevelSize: 0.018,
+      bevelThickness: 0.018,
+    });
+    wGeo.translate(0, 0, -0.02);
+
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const fh = new THREE.Group();
+      fh.position.set(-halfL * 0.48, 0, 0);
+      fh.rotation.x = ang;
+      const fm = new THREE.Mesh(wGeo, finMat);
+      fm.position.y = rRad * 0.52;
+      const st = new THREE.Mesh(starGeo, goldMat);
+      st.position.set(-rLen * 0.42, rRad * 1.06, 0);
+      fh.add(fm, st);
+      rocketBodyGroup.add(fh);
+    }
+
+    // Twin Golden Booster Rings + Thruster Bell
+    for (const rx of [-halfL * 0.74, -halfL * 0.85]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rRad * 0.56, 0.032, 8, 20), goldMat);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(rx, 0, 0);
+      rocketBodyGroup.add(ring);
+    }
+    const swNozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(rRad * 0.42, rRad * 0.54, rLen * 0.14, 16),
+      nozzleMat
+    );
+    swNozzle.rotation.z = -Math.PI / 2;
+    swNozzle.position.set(-halfL * 0.92, 0, 0);
+    rocketBodyGroup.add(swNozzle);
+
+    arrowX = halfL * 0.06;
+    arrowY = rRad * 1.04;
+    nozzleTipX = -halfL * 0.99;
+  } else {
+    // --- DESIGN 1 (DEFAULT): CANDY TORPEDO (Reference Style) ---
+    const lathePts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, -halfL * 0.82),
+      new THREE.Vector2(rRad * 0.54, -halfL * 0.78),
+      new THREE.Vector2(rRad * 0.74, -halfL * 0.56),
+      new THREE.Vector2(rRad * 0.96, -halfL * 0.26),
+      new THREE.Vector2(rRad * 1.04, halfL * 0.04),
+      new THREE.Vector2(rRad * 0.98, halfL * 0.36),
+      new THREE.Vector2(rRad * 0.88, halfL * 0.46),
+      new THREE.Vector2(0.001, halfL * 0.54),
+    ];
+    const hullGeo = new THREE.LatheGeometry(lathePts, 24);
+    hullGeo.rotateZ(-Math.PI / 2);
+    const hullMesh = new THREE.Mesh(hullGeo, bodyMat);
+    hullMesh.castShadow = true;
+    hullMesh.receiveShadow = true;
+    rocketBodyGroup.add(hullMesh);
+
+    const noseTipPts: THREE.Vector2[] = [
+      new THREE.Vector2(0.001, halfL * 0.40),
+      new THREE.Vector2(rRad * 0.92, halfL * 0.42),
+      new THREE.Vector2(rRad * 0.90, halfL * 0.52),
+      new THREE.Vector2(rRad * 0.76, halfL * 0.72),
+      new THREE.Vector2(rRad * 0.44, halfL * 0.92),
+      new THREE.Vector2(0.001, halfL * 1.05),
+    ];
+    const noseGeo = new THREE.LatheGeometry(noseTipPts, 24);
+    noseGeo.rotateZ(-Math.PI / 2);
+    const noseMesh = new THREE.Mesh(noseGeo, accentMat);
+    noseMesh.castShadow = true;
+    rocketBodyGroup.add(noseMesh);
+
+    const seamGeo = new THREE.TorusGeometry(rRad * 0.905, 0.022, 8, 24);
+    seamGeo.rotateY(Math.PI / 2);
+    const seamMesh = new THREE.Mesh(seamGeo, trimMat);
+    seamMesh.position.set(halfL * 0.42, 0, 0);
+    rocketBodyGroup.add(seamMesh);
+
+    const collarGeo = new THREE.TorusGeometry(rRad * 0.63, 0.064, 12, 22);
+    collarGeo.rotateY(Math.PI / 2);
+    const collarMesh = new THREE.Mesh(collarGeo, accentMat);
+    collarMesh.position.set(-halfL * 0.74, 0, 0);
+    collarMesh.castShadow = true;
+    rocketBodyGroup.add(collarMesh);
+
+    const nozzleGeo = new THREE.CylinderGeometry(rRad * 0.44, rRad * 0.56, rLen * 0.13, 18);
+    nozzleGeo.rotateZ(-Math.PI / 2);
+    const nozzleMesh = new THREE.Mesh(nozzleGeo, nozzleMat);
+    nozzleMesh.position.set(-halfL * 0.90, 0, 0);
+    nozzleMesh.castShadow = true;
+    rocketBodyGroup.add(nozzleMesh);
+
+    const coreDisc = new THREE.Mesh(new THREE.CircleGeometry(rRad * 0.46, 16), nozzleCoreMat);
+    coreDisc.rotation.y = -Math.PI / 2;
+    coreDisc.position.set(-halfL * 0.968, 0, 0);
+    rocketBodyGroup.add(coreDisc);
+
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0);
+    finShape.bezierCurveTo(
+      -rLen * 0.05,
+      rRad * 0.48,
+      -rLen * 0.22,
+      rRad * 0.72,
+      -rLen * 0.40,
+      rRad * 0.52
+    );
+    finShape.bezierCurveTo(
+      -rLen * 0.28,
+      rRad * 0.40,
+      -rLen * 0.23,
+      rRad * 0.18,
+      -rLen * 0.25,
+      -0.02
+    );
+    finShape.closePath();
+
+    const finGeo = new THREE.ExtrudeGeometry(finShape, {
+      depth: 0.044,
+      bevelEnabled: true,
+      bevelSize: 0.024,
+      bevelThickness: 0.024,
+      bevelSegments: 3,
+    });
+    finGeo.translate(0, 0, -0.022);
+
+    for (const ang of [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3]) {
+      const finHolder = new THREE.Group();
+      finHolder.position.set(-halfL * 0.48, 0, 0);
+      finHolder.rotation.x = ang;
+      const finMesh = new THREE.Mesh(finGeo, finMat);
+      finMesh.position.y = rRad * 0.58;
+      finMesh.castShadow = true;
+      finHolder.add(finMesh);
+      rocketBodyGroup.add(finHolder);
+    }
+
+    const portScale = v.size === 'car' ? 1.0 : v.size === 'van' ? 1.1 : 1.22;
+    const portOuterR = 0.145 * portScale;
+    const portRimGeo = new THREE.TorusGeometry(portOuterR, 0.032 * portScale, 10, 22);
+    const rivetGeo = new THREE.SphereGeometry(0.017 * portScale, 8, 6);
+    const portGlassGeo = new THREE.SphereGeometry(portOuterR * 0.84, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const portShineGeo = new THREE.SphereGeometry(portOuterR * 0.34, 8, 6);
+
     for (const side of [-1, 1]) {
       const pHolder = new THREE.Group();
-      pHolder.position.set(px, rRad * 0.25, side * rRad * 0.92);
-      pHolder.rotation.x = (side * Math.PI) / 2;
-      const pRim = new THREE.Mesh(portRimGeo, bodyDarkMat);
+      pHolder.position.set(halfL * 0.06, rRad * 0.42, side * rRad * 0.85);
+      pHolder.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.46, side * 0.888).normalize()
+      );
+
+      const pRim = new THREE.Mesh(portRimGeo, finMat);
+      pRim.rotation.x = Math.PI / 2;
+      pHolder.add(pRim);
+
       const pGlass = new THREE.Mesh(portGlassGeo, glassMat);
-      pGlass.position.y = 0.01;
-      pHolder.add(pRim, pGlass);
+      pGlass.scale.y = 0.48;
+      pHolder.add(pGlass);
+
+      const pShine = new THREE.Mesh(portShineGeo, shineMat);
+      pShine.position.set(portOuterR * 0.25, portOuterR * 0.36, side * portOuterR * 0.18);
+      pShine.scale.set(1.25, 0.5, 0.9);
+      pHolder.add(pShine);
+
+      for (let rIdx = 0; rIdx < 6; rIdx++) {
+        const ra = (rIdx / 6) * Math.PI * 2;
+        const rivet = new THREE.Mesh(rivetGeo, trimMat);
+        rivet.position.set(
+          Math.cos(ra) * portOuterR,
+          0.028 * portScale,
+          Math.sin(ra) * portOuterR
+        );
+        pHolder.add(rivet);
+      }
+
       rocketBodyGroup.add(pHolder);
     }
   }
 
-  // 3. Crisp Directional Arrow on Top (points +X toward launch exit)
+  // 3. Crisp Directional Arrow on Dorsal Ridge (points +X toward launch exit)
   const arrowShape = new THREE.Shape();
-  const al = Math.min(0.28, rLen * 0.27);
-  const aw = 0.055;
-  const hw = 0.135;
+  const al = Math.min(0.26, rLen * 0.25);
+  const aw = 0.05;
+  const hw = 0.125;
   arrowShape.moveTo(-al, -aw);
   arrowShape.lineTo(al * 0.25, -aw);
   arrowShape.lineTo(al * 0.25, -hw);
@@ -1350,19 +2411,19 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
   arrowShape.closePath();
 
   const arrowGeo = new THREE.ExtrudeGeometry(arrowShape, {
-    depth: 0.025,
+    depth: 0.024,
     bevelEnabled: false,
   });
   const arrowMesh = new THREE.Mesh(
     arrowGeo,
     new THREE.MeshBasicMaterial({
-      color: pal.arrow,
+      color: v.color === 'white' ? '#1E293B' : pal.arrow,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     })
   );
   arrowMesh.rotation.x = Math.PI / 2;
-  arrowMesh.position.set(halfL * 0.04, rRad * 1.06, 0);
+  arrowMesh.position.set(arrowX, arrowY, 0);
   rocketBodyGroup.add(arrowMesh);
 
   // 4. Seated Passenger Heads peeking along the Rocket Cabin Roof once boarded!
@@ -1372,28 +2433,28 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
   const seatGeo = new THREE.SphereGeometry(0.068, 8, 6);
   for (let c = 0; c < cols; c++) {
     for (let r = 0; r < 2; r++) {
-      const sx = -halfL * 0.28 + ((c + 0.5) / cols) * (halfL * 0.68);
-      const sz = (r === 0 ? -1 : 1) * (rRad * 0.34);
+      const sx = -halfL * 0.28 + ((c + 0.5) / cols) * (halfL * 0.66);
+      const sz = (r === 0 ? -1 : 1) * (rRad * 0.32);
       const head = new THREE.Mesh(seatGeo, seatMat);
-      head.position.set(sx, rRad * 0.96, sz);
+      head.position.set(sx, rRad * 0.98, sz);
       head.visible = false;
       rocketBodyGroup.add(head);
       seatHeads.push(head);
     }
   }
 
-  // 5. Animated 8-Frame Thruster Flame Plume attached to Engine Nozzle (-X)
+  // 5. Animated 8-Frame Stylized Cyan Plasma Thruster Flame Plume attached to Engine Nozzle (-X)
   const flameTex = createFlameSpriteSheetTexture();
   const flameGroup = new THREE.Group();
   const flameLen = rLen * 1.15;
-  const flameW = d * 1.18;
-  flameGroup.position.set(-halfL * 1.02 - flameLen * 0.45, 0, 0);
+  const flameW = d * 1.2;
+  flameGroup.position.set(nozzleTipX - flameLen * 0.44, 0, 0);
   flameGroup.visible = false;
 
   const flameMat = new THREE.MeshBasicMaterial({
     map: flameTex,
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    alphaTest: 0.02,
     depthWrite: false,
     side: THREE.DoubleSide,
   });

@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Rocket, X } from 'lucide-react';
 import { AirliftIcon, ShuffleIcon, SortQueueIcon } from './components/BoosterIcons';
 import { GameCanvas3D, GameCanvasHandle } from './components/GameCanvas3D';
-import { BoosterType, GameStatus } from './types/game';
+import { RocketTestModal } from './components/RocketTestModal';
+import { BoosterType, GameStatus, ROCKET_DESIGNS, RocketDesignId } from './types/game';
 import { generateLevel } from './utils/levels';
 import { getPatternForLevel } from './utils/patterns';
 import { getRoadShapeForLevel } from './utils/roadShapes';
@@ -72,6 +73,16 @@ export default function App() {
     total: 0,
   });
 
+  const [rocketDesign, setRocketDesign] = useState<RocketDesignId>(() => {
+    try {
+      const saved = localStorage.getItem('frost_rocket_design') as RocketDesignId | null;
+      if (saved && ROCKET_DESIGNS.some((d) => d.id === saved)) return saved;
+    } catch {
+      // Ignore storage failures
+    }
+    return 'candy';
+  });
+  const [showRocketTest, setShowRocketTest] = useState<boolean>(false);
   const [showCoinModal, setShowCoinModal] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -258,6 +269,7 @@ export default function App() {
           ref={canvasRef}
           levelData={levelData}
           status={status}
+          rocketDesign={rocketDesign}
           airliftMode={airliftMode}
           onCancelAirlift={() => setAirliftMode(false)}
           onAirliftUsed={handleAirliftUsed}
@@ -335,25 +347,51 @@ export default function App() {
             </div>
           </div>
 
-          {/* Top Right: Glossy Settings / Pause Gear Button */}
-          <button
-            type="button"
-            onClick={() => {
-              sound.playTapBus();
-              triggerHaptic(12);
-              setStatus((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'));
-            }}
-            aria-label="Settings and pause"
-            className="pointer-events-auto w-11 h-11 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform shrink-0"
-          >
-            <img
-              src="/assets/ui/icon_settings.png"
-              alt=""
-              referrerPolicy="no-referrer"
-              draggable={false}
-              className="w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(15,23,42,0.4)]"
-            />
-          </button>
+          {/* Top Right: Rocket Test Lab Button + Glossy Settings / Pause Gear Button */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playTapBus();
+                triggerHaptic(12);
+                setShowRocketTest(true);
+              }}
+              aria-label="Open Rocket Test Mode"
+              title="Test & Select 10 Rocket Designs"
+              className="relative w-10 h-10 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform"
+            >
+              <img
+                src="/assets/ui/booster_frame.png"
+                alt=""
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="pointer-events-none absolute inset-0 w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(15,23,42,0.4)]"
+              />
+              <Rocket className="relative z-10 w-5 h-5 text-[#0B5EC7] drop-shadow-sm" />
+              <span className="absolute -bottom-0.5 -right-0.5 z-20 px-1 rounded-full bg-amber-400 border border-white text-[8px] font-display font-extrabold text-slate-900 leading-tight shadow">
+                10
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sound.playTapBus();
+                triggerHaptic(12);
+                setStatus((s) => (s === 'PAUSED' ? 'PLAYING' : 'PAUSED'));
+              }}
+              aria-label="Settings and pause"
+              className="w-11 h-11 flex items-center justify-center cursor-pointer active:scale-90 hover:brightness-105 transition-transform shrink-0"
+            >
+              <img
+                src="/assets/ui/icon_settings.png"
+                alt=""
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="w-full h-full object-contain drop-shadow-[0_3px_4px_rgba(15,23,42,0.4)]"
+              />
+            </button>
+          </div>
         </div>
 
         {/* Floating Toast Feedback */}
@@ -536,7 +574,7 @@ export default function App() {
               </div>
 
               {/* Glossy Green Resume + Purple Restart Buttons */}
-              <div className="grid grid-cols-2 gap-2.5 mb-4">
+              <div className="grid grid-cols-2 gap-2.5 mb-2.5">
                 <SpriteButton
                   sprite="green"
                   label="Resume"
@@ -544,8 +582,8 @@ export default function App() {
                     sound.playTapBus();
                     setStatus('PLAYING');
                   }}
-                  className="w-full h-[54px]"
-                  textClassName="text-[17px]"
+                  className="w-full h-[50px]"
+                  textClassName="text-[16px]"
                 />
                 <SpriteButton
                   sprite="purple"
@@ -554,8 +592,23 @@ export default function App() {
                     sound.playTapBus();
                     handleRestartLevel();
                   }}
-                  className="w-full h-[54px]"
-                  textClassName="text-[17px]"
+                  className="w-full h-[50px]"
+                  textClassName="text-[16px]"
+                />
+              </div>
+
+              {/* Open 10-Design Rocket Test Mode */}
+              <div className="mb-3">
+                <SpriteButton
+                  sprite="blue"
+                  label="10 Rockets · Test Mode"
+                  onClick={() => {
+                    sound.playTapBus();
+                    setStatus('PLAYING');
+                    setShowRocketTest(true);
+                  }}
+                  className="w-full h-[46px]"
+                  textClassName="text-[15px]"
                 />
               </div>
 
@@ -596,16 +649,22 @@ export default function App() {
         {status === 'WON' && (
           <div className="absolute inset-0 z-30 bg-slate-950/75 flex items-center justify-center p-5">
             <div className="w-full max-w-[330px] rounded-[28px] bg-gradient-to-b from-[#FFFFFF] to-[#EFF6FF] border-[4px] border-[#FACC15] shadow-2xl p-6 text-center">
-              <div className="flex items-center justify-center gap-1.5 mb-3">
-                {(['green', 'cyan', 'orange'] as const).map((col, idx) => {
+              <div className="flex items-end justify-center gap-1 mb-3">
+                {(['green', 'cyan', 'white', 'orange', 'yellow'] as const).map((col, idx) => {
                   const spriteUrl = getRocketSpriteUrl(col);
+                  const sizeCls =
+                    idx === 2
+                      ? 'w-14 h-16 -mt-2'
+                      : idx === 1 || idx === 3
+                        ? 'w-11 h-14'
+                        : 'w-9 h-12 opacity-95';
                   return spriteUrl ? (
                     <img
                       key={col}
                       src={spriteUrl}
                       alt=""
                       referrerPolicy="no-referrer"
-                      className={`${idx === 1 ? 'w-14 h-16 -mt-2' : 'w-11 h-14'} object-contain drop-shadow-md`}
+                      className={`${sizeCls} object-contain drop-shadow-md`}
                     />
                   ) : null;
                 })}
@@ -740,6 +799,25 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* INTERACTIVE 10-DESIGN ROCKET TEST LAB */}
+        {showRocketTest && (
+          <RocketTestModal
+            activeDesign={rocketDesign}
+            onApplyDesign={(design) => {
+              setRocketDesign(design);
+              try {
+                localStorage.setItem('frost_rocket_design', design);
+              } catch {
+                // Ignore storage failures
+              }
+              setShowRocketTest(false);
+              const spec = ROCKET_DESIGNS.find((d) => d.id === design);
+              showToast(`${spec?.name ?? design} rocket selected!`);
+            }}
+            onClose={() => setShowRocketTest(false)}
+          />
         )}
       </div>
     </div>

@@ -1,15 +1,23 @@
 import * as THREE from 'three';
-import rocketFleetSheetUrl from '../assets/images/rocket_fleet_sprites_1796462234845.jpg';
-import rocketFlameSheetUrl from '../assets/images/rocket_flame_sheet_1796462235673.jpg';
+import rocketFleetSheetUrl from '../assets/images/rockets_glossy_fleet_1796464736489.jpg';
+import fiveCuteRocketsUrl from '../assets/images/five_cute_rockets_1796465292247.jpg';
+import fiveMoreRocketsUrl from '../assets/images/five_more_rockets_1796466376926.jpg';
+import rocketFlameSheetUrl from '../assets/images/plasma_flame_sheet_1796464735268.jpg';
 import rocketSmokeSheetUrl from '../assets/images/rocket_smoke_sheet_1796462236021.jpg';
-import { BusColor } from '../types/game';
+import { BusColor, RocketDesignId } from '../types/game';
 
 const FLEET_COLOR_ORDER: BusColor[] = ['green', 'cyan', 'white', 'orange', 'yellow'];
+const DESIGN_ORDER_BATCH_1: RocketDesignId[] = ['candy', 'bubble', 'retro', 'shuttle', 'kitty'];
+const DESIGN_ORDER_BATCH_2: RocketDesignId[] = ['crown', 'twinjet', 'shark', 'saucer', 'starwand'];
 
 let rocketCanvases: Record<BusColor, HTMLCanvasElement> | null = null;
 let rocketDataUrls: Partial<Record<BusColor, string>> = {};
 let fleetLoading = false;
 let fleetListeners: Array<() => void> = [];
+
+let designDataUrls: Partial<Record<RocketDesignId, string>> | null = null;
+let designLoading = false;
+let designListeners: Array<() => void> = [];
 
 let flameBaseCanvas: HTMLCanvasElement | null = null;
 let flameLoading = false;
@@ -20,8 +28,8 @@ let smokeLoading = false;
 let smokeListeners: Array<(canvas: HTMLCanvasElement) => void> = [];
 
 /**
- * Flood-fills dark background pixels from the outer edges of a sprite cell
- * so dark interior features (blue porthole windows, dark fin trim) stay 100% opaque.
+ * Flood-fills pure black background pixels from the outer edges of a sprite cell
+ * so dark interior features (gunmetal nozzles, navy trim, porthole shadows) stay 100% opaque.
  */
 function floodFillKeyDarkBackground(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const img = ctx.getImageData(0, 0, w, h);
@@ -35,7 +43,7 @@ function floodFillKeyDarkBackground(ctx: CanvasRenderingContext2D, w: number, h:
     const g = d[idx4 + 1];
     const b = d[idx4 + 2];
     const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-    return maxC <= 46;
+    return maxC <= 26;
   };
 
   const pushIfBg = (x: number, y: number) => {
@@ -80,8 +88,85 @@ function floodFillKeyDarkBackground(ctx: CanvasRenderingContext2D, w: number, h:
       ) {
         const i = p * 4;
         const maxC = Math.max(d[i], d[i + 1], d[i + 2]);
-        if (maxC < 78) {
-          d[i + 3] = Math.round(Math.max(0, Math.min(255, ((maxC - 36) / 42) * 255)));
+        if (maxC < 52) {
+          d[i + 3] = Math.round(Math.max(0, Math.min(255, ((maxC - 18) / 34) * 255)));
+        }
+      }
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+}
+
+/**
+ * Flood-fills neutral white outer background pixels from the edges of each VFX cell
+ * while keeping bright white-hot interior flame cores 100% opaque.
+ */
+function floodFillKeyWhiteCellBackground(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const visited = new Uint8Array(w * h);
+  const stack = new Int32Array(w * h);
+  let sp = 0;
+
+  const isBg = (idx4: number) => {
+    const r = d[idx4];
+    const g = d[idx4 + 1];
+    const b = d[idx4 + 2];
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    return minC >= 224 && maxC - minC <= 24;
+  };
+
+  const pushIfBg = (x: number, y: number) => {
+    const p = y * w + x;
+    if (visited[p]) return;
+    if (isBg(p * 4)) {
+      visited[p] = 1;
+      stack[sp++] = p;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    pushIfBg(x, 0);
+    pushIfBg(x, h - 1);
+  }
+  for (let y = 0; y < h; y++) {
+    pushIfBg(0, y);
+    pushIfBg(w - 1, y);
+  }
+
+  while (sp > 0) {
+    const p = stack[--sp];
+    d[p * 4 + 3] = 0;
+    const x = p % w;
+    const y = (p - x) / w;
+    if (x > 0) pushIfBg(x - 1, y);
+    if (x + 1 < w) pushIfBg(x + 1, y);
+    if (y > 0) pushIfBg(x, y - 1);
+    if (y + 1 < h) pushIfBg(x, y + 1);
+  }
+
+  // Smooth anti-aliased fringe immediately next to transparent outer white
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const p = y * w + x;
+      if (visited[p]) continue;
+      if (
+        visited[p - 1] ||
+        visited[p + 1] ||
+        visited[p - w] ||
+        visited[p + w]
+      ) {
+        const i = p * 4;
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        const minC = Math.min(r, g, b);
+        const sat = Math.max(r, g, b) - minC;
+        if (minC > 195 && sat < 60) {
+          const a = Math.max(0.15, Math.min(1, sat / 60 + (245 - minC) / 60));
+          d[i + 3] = Math.round(a * 255);
         }
       }
     }
@@ -111,11 +196,10 @@ export function ensureRocketFleetSprites(onReady?: () => void): boolean {
       c.height = outH;
       const ctx = c.getContext('2d')!;
 
-      // Crop inside each vertical column to exclude faint column boundaries
-      const sx = colW * idx + colW * 0.06;
-      const sw = colW * 0.88;
-      const sy = h * 0.14;
-      const sh = h * 0.76;
+      const sx = colW * idx + colW * 0.015;
+      const sw = colW * 0.97;
+      const sy = h * 0.085;
+      const sh = h * 0.79;
 
       ctx.clearRect(0, 0, outW, outH);
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
@@ -137,6 +221,75 @@ export function ensureRocketFleetSprites(onReady?: () => void): boolean {
 export function getRocketSpriteUrl(color: BusColor): string | null {
   ensureRocketFleetSprites();
   return rocketDataUrls[color] ?? null;
+}
+
+function sliceFiveColumnSheet(
+  img: HTMLImageElement,
+  order: RocketDesignId[],
+  urls: Partial<Record<RocketDesignId, string>>
+) {
+  const w = img.naturalWidth || 1376;
+  const h = img.naturalHeight || 768;
+  const colW = w / 5;
+  const outW = 192;
+  const outH = 240;
+
+  order.forEach((designId, idx) => {
+    const c = document.createElement('canvas');
+    c.width = outW;
+    c.height = outH;
+    const ctx = c.getContext('2d')!;
+
+    const sx = colW * idx + colW * 0.01;
+    const sw = colW * 0.98;
+    const sy = h * 0.14;
+    const sh = h * 0.72;
+
+    ctx.clearRect(0, 0, outW, outH);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+    floodFillKeyDarkBackground(ctx, outW, outH);
+    urls[designId] = c.toDataURL('image/png');
+  });
+}
+
+export function ensureDesignShowcaseSprites(onReady?: () => void): boolean {
+  if (designDataUrls) return true;
+  if (onReady) designListeners.push(onReady);
+  if (designLoading) return false;
+  designLoading = true;
+
+  const urls: Partial<Record<RocketDesignId, string>> = {};
+  let loadedCount = 0;
+
+  const checkDone = () => {
+    loadedCount++;
+    if (loadedCount < 2) return;
+    designDataUrls = urls;
+    const listeners = designListeners;
+    designListeners = [];
+    listeners.forEach((cb) => cb());
+  };
+
+  const img1 = new Image();
+  img1.onload = () => {
+    sliceFiveColumnSheet(img1, DESIGN_ORDER_BATCH_1, urls);
+    checkDone();
+  };
+  img1.src = fiveCuteRocketsUrl;
+
+  const img2 = new Image();
+  img2.onload = () => {
+    sliceFiveColumnSheet(img2, DESIGN_ORDER_BATCH_2, urls);
+    checkDone();
+  };
+  img2.src = fiveMoreRocketsUrl;
+
+  return false;
+}
+
+export function getDesignSpriteUrl(designId: RocketDesignId): string | null {
+  ensureDesignShowcaseSprites();
+  return designDataUrls?.[designId] ?? null;
 }
 
 export function createRocketBadgeTexture(color: BusColor): THREE.CanvasTexture {
@@ -164,8 +317,8 @@ export function createRocketBadgeTexture(color: BusColor): THREE.CanvasTexture {
 }
 
 /**
- * Cleans a 4x2 VFX sprite sheet by cropping each cell inside its hairline grid borders,
- * optionally trimming top nozzle caps, and converting dark background luminance to crisp alpha.
+ * Cleans a 4x2 VFX sprite sheet by cropping each cell inside its margins and keying out
+ * either dark (#000) or white (#fff) backgrounds while preserving interior glows/cores.
  */
 function buildCleanGridSheetCanvas(
   img: HTMLImageElement,
@@ -174,7 +327,8 @@ function buildCleanGridSheetCanvas(
   cropSideFrac: number,
   blackLow: number,
   blackHigh: number,
-  brightBoost = 1.0
+  brightBoost = 1.0,
+  whiteFloodFillBg = false
 ): HTMLCanvasElement {
   const cols = 4;
   const rows = 2;
@@ -191,14 +345,30 @@ function buildCleanGridSheetCanvas(
   const cellW = srcW / cols;
   const cellH = srcH / rows;
 
+  const cellCanvas = document.createElement('canvas');
+  cellCanvas.width = cellOutW;
+  cellCanvas.height = cellOutH;
+  const cellCtx = cellCanvas.getContext('2d')!;
+
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const sx = c * cellW + cellW * cropSideFrac;
       const sy = r * cellH + cellH * cropTopFrac;
       const sw = cellW * (1 - cropSideFrac * 2);
       const sh = cellH * (1 - cropTopFrac - cropBottomFrac);
-      ctx.drawImage(img, sx, sy, sw, sh, c * cellOutW, r * cellOutH, cellOutW, cellOutH);
+      if (whiteFloodFillBg) {
+        cellCtx.clearRect(0, 0, cellOutW, cellOutH);
+        cellCtx.drawImage(img, sx, sy, sw, sh, 0, 0, cellOutW, cellOutH);
+        floodFillKeyWhiteCellBackground(cellCtx, cellOutW, cellOutH);
+        ctx.drawImage(cellCanvas, c * cellOutW, r * cellOutH);
+      } else {
+        ctx.drawImage(img, sx, sy, sw, sh, c * cellOutW, r * cellOutH, cellOutW, cellOutH);
+      }
     }
+  }
+
+  if (whiteFloodFillBg) {
+    return out;
   }
 
   const imgData = ctx.getImageData(0, 0, out.width, out.height);
@@ -254,8 +424,7 @@ export function createFlameSpriteSheetTexture(): THREE.CanvasTexture {
     flameLoading = true;
     const img = new Image();
     img.onload = () => {
-      // Crop top 12% to cleanly remove nozzle ring & grid line, 4% on sides/bottom
-      flameBaseCanvas = buildCleanGridSheetCanvas(img, 0.12, 0.04, 0.05, 20, 74, 1.12);
+      flameBaseCanvas = buildCleanGridSheetCanvas(img, 0.03, 0.03, 0.03, 0, 0, 1.0, true);
       const cbs = flameListeners;
       flameListeners = [];
       cbs.forEach((cb) => cb(flameBaseCanvas!));
