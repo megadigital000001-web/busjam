@@ -6,6 +6,7 @@ import { BoosterType, GameStatus } from './types/game';
 import { generateLevel } from './utils/levels';
 import { getPatternForLevel } from './utils/patterns';
 import { getRoadShapeForLevel } from './utils/roadShapes';
+import { getRocketSpriteUrl } from './utils/rocketSprites';
 import { sound } from './utils/sound';
 
 const BOOSTER_COST = 20;
@@ -195,7 +196,7 @@ export default function App() {
       }
       if (boosters.airlift > 0 || coins >= BOOSTER_COST) {
         setAirliftMode(true);
-        showToast('Tap any bus in the lot to airlift!');
+        showToast('Tap any rocket in the lot to airlift!');
       } else {
         showToast(`Need ${BOOSTER_COST} coins`);
         setShowCoinModal(true);
@@ -206,7 +207,7 @@ export default function App() {
     if (type === 'shuffle') {
       if (consumeBoosterOrCoins('shuffle')) {
         const ok = canvasRef.current?.applyShuffle();
-        if (ok) showToast('Lot shuffled!');
+        if (ok) showToast('Launch lot shuffled!');
       }
       return;
     }
@@ -217,7 +218,7 @@ export default function App() {
         if (ok) {
           showToast('Matching passengers moved to front!');
         } else {
-          showToast('Park a bus first to sort passengers');
+          showToast('Dock a rocket first to sort passengers');
         }
       }
     }
@@ -365,7 +366,7 @@ export default function App() {
         {/* Airlift Mode Banner */}
         {airliftMode && status === 'PLAYING' && (
           <div className="absolute top-[78px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-400 text-slate-900 font-display font-bold text-xs shadow-lg border-2 border-white">
-            <span>Tap any bus to airlift!</span>
+            <span>Tap any rocket to airlift!</span>
             <button
               type="button"
               onClick={() => setAirliftMode(false)}
@@ -386,7 +387,7 @@ export default function App() {
             className={`pointer-events-auto relative w-[68px] h-[68px] flex items-center justify-center cursor-pointer transition-transform duration-100 active:scale-92 hover:brightness-105 ${
               airliftMode ? '-translate-y-1.5 scale-105 drop-shadow-[0_0_14px_rgba(250,204,21,0.95)]' : ''
             }`}
-            title="Airlift any blocked bus into a slot"
+            title="Airlift any blocked rocket into a dock"
             aria-label="Airlift booster"
           >
             <img
@@ -409,7 +410,7 @@ export default function App() {
             type="button"
             onClick={() => handleBoosterClick('shuffle')}
             className="pointer-events-auto relative w-[68px] h-[68px] flex items-center justify-center cursor-pointer transition-transform duration-100 active:scale-92 hover:brightness-105"
-            title="Shuffle directions of remaining buses"
+            title="Shuffle directions of remaining rockets"
             aria-label="Shuffle booster"
           >
             <img
@@ -595,19 +596,25 @@ export default function App() {
         {status === 'WON' && (
           <div className="absolute inset-0 z-30 bg-slate-950/75 flex items-center justify-center p-5">
             <div className="w-full max-w-[330px] rounded-[28px] bg-gradient-to-b from-[#FFFFFF] to-[#EFF6FF] border-[4px] border-[#FACC15] shadow-2xl p-6 text-center">
-              <div className="w-16 h-16 mx-auto mb-3 flex items-center justify-center">
-                <img
-                  src="/assets/ui/icon_check.png"
-                  alt=""
-                  referrerPolicy="no-referrer"
-                  className="w-16 h-16 object-contain drop-shadow-md"
-                />
+              <div className="flex items-center justify-center gap-1.5 mb-3">
+                {(['green', 'cyan', 'orange'] as const).map((col, idx) => {
+                  const spriteUrl = getRocketSpriteUrl(col);
+                  return spriteUrl ? (
+                    <img
+                      key={col}
+                      src={spriteUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className={`${idx === 1 ? 'w-14 h-16 -mt-2' : 'w-11 h-14'} object-contain drop-shadow-md`}
+                    />
+                  ) : null;
+                })}
               </div>
               <h2 className="font-display font-bold text-2xl text-[#0B5EC7] mb-1">
-                Level {levelNumber} Cleared!
+                Level {levelNumber} Launched!
               </h2>
               <p className="text-sm text-slate-600 mb-4">
-                All {boardedProgress.total} passengers boarded safely.
+                All {boardedProgress.total} passengers blasted off into orbit!
               </p>
               <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-100 border border-amber-300 text-amber-800 font-display font-bold text-base mb-5">
                 <img
@@ -643,10 +650,10 @@ export default function App() {
           <div className="absolute inset-0 z-30 bg-slate-950/75 flex items-center justify-center p-5">
             <div className="w-full max-w-[330px] rounded-[28px] bg-gradient-to-b from-[#FFFFFF] to-[#FEF2F2] border-[4px] border-[#FBBF24] shadow-2xl p-6 text-center">
               <h2 className="font-display font-bold text-2xl text-red-600 mb-1">
-                Dock Full!
+                Launch Dock Full!
               </h2>
               <p className="text-sm text-slate-600 mb-5">
-                No open bays left and waiting passengers do not match parked buses.
+                No open bays left and waiting passengers do not match docked rockets.
               </p>
               <div className="flex flex-col gap-3">
                 <SpriteButton

@@ -6,6 +6,7 @@ import {
   COLOR_PALETTES,
   ExhaustParticle,
   GameStatus,
+  LaunchPad,
   LevelData,
   Passenger,
   Slot,
@@ -13,11 +14,12 @@ import {
   Vehicle,
 } from '../types/game';
 import {
-  buildDeparturePath3D,
   buildExitPath3D,
+  buildTaxiToPadPath3D,
   CAMERA_FOV,
   CAMERA_POS,
   CAMERA_TARGET,
+  createInitialLaunchPads3D,
   createInitialSlots3D,
   getFeederPosition3D,
   getPolylineLength3D,
@@ -35,11 +37,13 @@ import {
   createVehicleGroup3D,
   disposeGroupChildren,
   EnvironmentHandles,
+  LaunchSmokePool3D,
   PassengerCrowd3D,
   updateRoadStructures,
   updateRoadTexture,
   VehicleMeshHandle,
 } from '../utils/meshes3d';
+import { setGridSpriteFrame } from '../utils/rocketSprites';
 import { sound } from '../utils/sound';
 
 export interface GameCanvasHandle {
@@ -90,6 +94,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     const simRef = useRef<{
       vehicles: Vehicle[];
       slots: Slot[];
+      launchPads: LaunchPad[];
       passengers: Passenger[];
       ringGrid: (Passenger | null)[][];
       ringPhase: number;
@@ -98,6 +103,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       vehicleGroupRoot: THREE.Group | null;
       envHandles: EnvironmentHandles | null;
       crowd: PassengerCrowd3D | null;
+      smokePool: LaunchSmokePool3D | null;
       exhaustInstanced: THREE.InstancedMesh | null;
       camera: THREE.PerspectiveCamera | null;
       busBoardCooldown: Map<string, number>;
@@ -109,6 +115,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
     }>({
       vehicles: [],
       slots: createInitialSlots3D(),
+      launchPads: createInitialLaunchPads3D(),
       passengers: [],
       ringGrid: Array.from({ length: RING_ROWS }, () => Array(RING_COLS).fill(null)),
       ringPhase: 0,
@@ -117,6 +124,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       vehicleGroupRoot: null,
       envHandles: null,
       crowd: null,
+      smokePool: null,
       exhaustInstanced: null,
       camera: null,
       busBoardCooldown: new Map(),
@@ -155,16 +163,25 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
       setActiveRoadShape3D(roadShapeId);
 
       const sim = simRef.current;
+      for (const h of sim.vehicleMeshes.values()) {
+        h.flameTex.dispose();
+      }
       const root = sim.vehicleGroupRoot;
       if (root) {
-        while (root.children.length > 0) {
-          root.remove(root.children[0]);
-        }
+        disposeGroupChildren(root);
       }
       sim.vehicleMeshes.clear();
+      sim.smokePool?.clear();
 
-      const vehicles: Vehicle[] = data.vehicles.map((v) => ({ ...v }));
+      const vehicles: Vehicle[] = data.vehicles.map((v) => ({
+        ...v,
+        padIndex: null,
+        padTimer: 0,
+        uprightProgress: 0,
+        launchY: 0.12,
+      }));
       const slots = createInitialSlots3D();
+      const launchPads = createInitialLaunchPads3D();
 
       if (sim.envHandles) {
         updateRoadTexture(sim.envHandles.roadTex, roadShapeId);
@@ -172,6 +189,15 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         for (const slot of slots) {
           const lockMesh = sim.envHandles.slotLockMeshes.get(slot.index);
           if (lockMesh) lockMesh.visible = slot.locked;
+        }
+        for (const padHandle of sim.envHandles.launchPads) {
+          padHandle.clampArm.rotation.y = 0.85;
+          padHandle.holoSprite.visible = false;
+          padHandle.ringMat.color.setHex(0x22d3ee);
+          padHandle.ringMat.emissive.setHex(0x0ea5e9);
+          padHandle.ringMat.emissiveIntensity = 0.65;
+          padHandle.beaconMat.color.setHex(0x4ade80);
+          padHandle.beaconMat.emissive.setHex(0x22c55e);
         }
       }
 
@@ -227,6 +253,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
 
       sim.vehicles = vehicles;
       sim.slots = slots;
+      sim.launchPads = launchPads;
       sim.passengers = passengers;
       sim.ringGrid = Array.from({ length: RING_ROWS }, () => Array(RING_COLS).fill(null));
       sim.ringPhase = 0;
@@ -341,6 +368,9 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
 
       const crowd = new PassengerCrowd3D(scene, 600);
       simRef.current.crowd = crowd;
+
+      const smokePool = new LaunchSmokePool3D(scene, 36);
+      simRef.current.smokePool = smokePool;
 
       const exhaustGeo = new THREE.SphereGeometry(0.14, 8, 6);
       const exhaustMat = new THREE.MeshBasicMaterial({
@@ -535,6 +565,36 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         }
       }
 
+      function assignRocketToLaunchPad(sim: typeof simRef.current, rocket: Vehicle): boolean {
+        const freePads = sim.launchPads.filter((lp) => lp.vehicleId === null);
+        if (freePads.length === 0) {
+          rocket.state = 'waiting_pad';
+          return false;
+        }
+        // Pick closest open launch pad
+        freePads.sort((a, b) => Math.abs(a.x - rocket.x) - Math.abs(b.x - rocket.x));
+        const pad = freePads[0];
+        pad.vehicleId = rocket.id;
+        rocket.padIndex = pad.index;
+        rocket.state = 'taxi_to_pad';
+        rocket.departProgress = 0;
+        const originSlot: Slot =
+          rocket.slotIndex !== null
+            ? sim.slots[rocket.slotIndex]
+            : {
+                index: -1,
+                x: rocket.x,
+                z: rocket.z,
+                angle: rocket.angle,
+                isVip: false,
+                locked: false,
+                unlockCost: 0,
+                vehicleId: null,
+              };
+        rocket.exitPath = buildTaxiToPadPath3D(originSlot, pad);
+        return true;
+      }
+
       function tick() {
         if (disposed) return;
         const now = performance.now();
@@ -547,10 +607,10 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         if (p.status === 'PLAYING' && !sim.finished) {
           sim.time += dt;
 
-          // Continuously circulate the rounded-triangle ring clockwise (~3.8 rows/sec)
+          // Continuously circulate the closed passenger road loop clockwise
           sim.ringPhase = (sim.ringPhase + dt * 3.8) % RING_ROWS;
 
-          // 1. Update vehicles
+          // 1. Update rockets (lot -> boarding cradle -> taxi to launch pad -> stand upright -> ignite -> launch skyward & disappear!)
           for (const v of sim.vehicles) {
             const handle = sim.vehicleMeshes.get(v.id);
             if (!handle) continue;
@@ -587,41 +647,145 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                 v.z = sample.z;
                 v.angle = sample.angle;
               }
-            } else if (v.state === 'departing') {
-              const pathLen = Math.max(4.5, getPolylineLength3D(v.exitPath));
-              v.departProgress += (dt * 7.8) / pathLen;
-              if (Math.random() < 0.7) {
+            } else if (v.state === 'waiting_pad') {
+              assignRocketToLaunchPad(sim, v);
+            } else if (v.state === 'taxi_to_pad') {
+              const pathLen = Math.max(2.6, getPolylineLength3D(v.exitPath));
+              v.departProgress += (dt * 6.4) / pathLen;
+              if (Math.random() < 0.55) {
                 sim.exhaust.push({
                   x: v.x - Math.cos(v.angle) * (v.width * 0.52),
-                  y: 0.25,
+                  y: 0.24,
                   z: v.z - Math.sin(v.angle) * (v.width * 0.52),
-                  scale: 0.7 + Math.random() * 0.4,
-                  alpha: 0.85,
-                  vx: (Math.random() - 0.5) * 0.4,
-                  vy: 0.35,
-                  vz: (Math.random() - 0.5) * 0.4,
+                  scale: 0.65 + Math.random() * 0.35,
+                  alpha: 0.75,
+                  vx: (Math.random() - 0.5) * 0.35,
+                  vy: 0.32,
+                  vz: (Math.random() - 0.5) * 0.35,
                 });
               }
 
               if (v.departProgress >= 1) {
-                v.state = 'gone';
-                handle.group.visible = false;
+                const pad = sim.launchPads[v.padIndex ?? 1];
+                v.x = pad.x;
+                v.z = pad.z;
+                v.state = 'erecting';
+                v.uprightProgress = 0;
+                v.padTimer = 0;
+                sound.playRocketErect();
               } else {
                 const sample = samplePolyline3D(v.exitPath, v.departProgress);
                 v.x = sample.x;
                 v.z = sample.z;
                 v.angle = sample.angle;
               }
+            } else if (v.state === 'erecting') {
+              // Smoothly rotate rocket upright (0 -> PI/2) so nose cone aims straight UP to the sky!
+              v.uprightProgress = Math.min(1, (v.uprightProgress ?? 0) + dt * 1.9);
+              // Smoothly square rocket orientation to angle = 0 on the pad
+              const diff = Math.atan2(Math.sin(0 - v.angle), Math.cos(0 - v.angle));
+              v.angle += diff * Math.min(1, dt * 10);
+
+              if (v.uprightProgress >= 1) {
+                v.angle = 0;
+                v.state = 'igniting';
+                v.padTimer = 0;
+                sound.playRocketLaunch();
+              }
+            } else if (v.state === 'igniting') {
+              v.padTimer = (v.padTimer ?? 0) + dt;
+              handle.flameGroup.visible = true;
+              const fIdx = Math.floor(sim.time * 22) % 8;
+              setGridSpriteFrame(handle.flameTex, fIdx, 4, 2);
+
+              // Billowing launchpad steam/smoke plumes from our 8-frame smoke sprite sheet!
+              if (sim.smokePool && Math.random() < 0.78) {
+                const a = Math.random() * Math.PI * 2;
+                const spd = 1.4 + Math.random() * 1.8;
+                sim.smokePool.spawn(
+                  v.x + Math.cos(a) * 0.2,
+                  0.38,
+                  v.z + Math.sin(a) * 0.2,
+                  Math.cos(a) * spd,
+                  0.45 + Math.random() * 0.5,
+                  Math.sin(a) * spd * 0.7,
+                  0.58,
+                  1.75,
+                  0.78
+                );
+              }
+
+              if (v.padTimer >= 0.42) {
+                v.state = 'launching';
+                v.padTimer = 0;
+                v.launchY = 0.12;
+                handle.sledGroup.visible = false;
+              }
+            } else if (v.state === 'launching') {
+              v.padTimer = (v.padTimer ?? 0) + dt;
+              const t = Math.min(1, v.padTimer / 1.18);
+              // Exponential liftoff straight UP (+Y) into space until disappearing!
+              v.launchY = 0.12 + 28.0 * Math.pow(t, 2.05);
+
+              handle.flameGroup.visible = true;
+              const fIdx = Math.floor(sim.time * 24) % 8;
+              setGridSpriteFrame(handle.flameTex, fIdx, 4, 2);
+              handle.flameGroup.scale.set(
+                1 + Math.sin(sim.time * 38) * 0.08,
+                1.15 + t * 0.65 + Math.cos(sim.time * 30) * 0.1,
+                1
+              );
+
+              // Trailing rocket vapor smoke cloud sprites along ascent
+              if (sim.smokePool && t < 0.78 && Math.random() < 0.72) {
+                sim.smokePool.spawn(
+                  v.x + (Math.random() - 0.5) * 0.22,
+                  Math.max(0.4, (v.launchY ?? 0.4) - 0.25),
+                  v.z + (Math.random() - 0.5) * 0.22,
+                  (Math.random() - 0.5) * 0.9,
+                  -0.6 - Math.random() * 0.6,
+                  (Math.random() - 0.5) * 0.7,
+                  0.52,
+                  1.6,
+                  0.72
+                );
+              }
+
+              if (t >= 1) {
+                v.state = 'gone';
+                handle.group.visible = false;
+                handle.flameGroup.visible = false;
+                if (v.padIndex !== null && v.padIndex !== undefined) {
+                  const pad = sim.launchPads[v.padIndex];
+                  if (pad && pad.vehicleId === v.id) {
+                    pad.vehicleId = null;
+                  }
+                }
+              }
             }
 
             if (v.state !== 'gone') {
               let drawX = v.x;
               let drawZ = v.z;
-              const drawY = v.state === 'slot' ? 0.08 : v.state === 'departing' ? 0.08 : 0.05;
+              let drawY =
+                v.state === 'slot' ||
+                v.state === 'waiting_pad' ||
+                v.state === 'taxi_to_pad' ||
+                v.state === 'erecting' ||
+                v.state === 'igniting'
+                  ? 0.08
+                  : v.state === 'launching'
+                    ? v.launchY ?? 0.12
+                    : 0.05;
+
               if (v.bumpTimer > 0) {
                 const bump = Math.sin((v.bumpTimer / 0.22) * Math.PI) * 0.22;
                 drawX += Math.cos(v.angle) * bump;
                 drawZ += Math.sin(v.angle) * bump;
+              }
+              if (v.state === 'igniting') {
+                drawX += (Math.random() - 0.5) * 0.05;
+                drawZ += (Math.random() - 0.5) * 0.05;
               }
 
               const sinceBoard = sim.time - v.lastBoardTime;
@@ -629,12 +793,44 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
               if (sinceBoard >= 0 && sinceBoard < 0.14 && v.state === 'slot') {
                 sc = 1 + Math.sin((sinceBoard / 0.14) * Math.PI) * 0.08;
               }
+              if (v.state === 'launching') {
+                const lt = Math.min(1, (v.padTimer ?? 0) / 1.18);
+                if (lt > 0.68) {
+                  sc = Math.max(0.02, 1 - (lt - 0.68) / 0.32);
+                }
+              }
+
+              // Tilt rocket upright smoothly on the Launch Pad (pitch: 0 -> PI/2)
+              const up =
+                v.state === 'erecting'
+                  ? v.uprightProgress ?? 0
+                  : v.state === 'igniting' || v.state === 'launching'
+                    ? 1
+                    : 0;
+              const smoothUp = up * up * (3 - 2 * up);
+              const pitch = smoothUp * (Math.PI / 2);
+              handle.rocketPivot.rotation.z = pitch;
+              handle.rocketPivot.position.y =
+                0.33 + Math.sin(pitch) * (v.width * 0.42 + 0.16);
+
+              if (v.state === 'launching') {
+                handle.rocketBodyGroup.rotation.x += dt * 3.8;
+              } else {
+                handle.rocketBodyGroup.rotation.x = 0;
+              }
 
               handle.group.position.set(drawX, drawY, drawZ);
               handle.group.rotation.y = -v.angle;
               handle.group.scale.setScalar(sc);
 
-              if (v.state === 'slot' || v.state === 'departing') {
+              if (
+                v.state === 'slot' ||
+                v.state === 'waiting_pad' ||
+                v.state === 'taxi_to_pad' ||
+                v.state === 'erecting' ||
+                v.state === 'igniting' ||
+                v.state === 'launching'
+              ) {
                 const totalHeads = handle.seatHeads.length;
                 const filled = Math.round((v.boarded / v.capacity) * totalHeads);
                 for (let i = 0; i < totalHeads; i++) {
@@ -644,7 +840,63 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
             }
           }
 
-          // 2. Update exhaust puffs
+          // 1b. Update 3 Launch Pads (clamp arms, status ring colors, gantry sprite holograms)
+          if (sim.envHandles) {
+            for (const padHandle of sim.envHandles.launchPads) {
+              const padState = sim.launchPads[padHandle.index];
+              const occupant = padState?.vehicleId
+                ? sim.vehicles.find((rv) => rv.id === padState.vehicleId)
+                : undefined;
+
+              if (!occupant) {
+                padHandle.clampArm.rotation.y += (0.85 - padHandle.clampArm.rotation.y) * Math.min(1, dt * 6);
+                padHandle.holoSprite.visible = false;
+                padHandle.ringMat.color.setHex(0x22d3ee);
+                padHandle.ringMat.emissive.setHex(0x0ea5e9);
+                padHandle.ringMat.emissiveIntensity = 0.55;
+                padHandle.beaconMat.color.setHex(0x4ade80);
+                padHandle.beaconMat.emissive.setHex(0x22c55e);
+              } else {
+                const targetArm =
+                  occupant.state === 'erecting'
+                    ? 0.08
+                    : occupant.state === 'igniting' || occupant.state === 'launching'
+                      ? 0.92
+                      : 0.72;
+                padHandle.clampArm.rotation.y +=
+                  (targetArm - padHandle.clampArm.rotation.y) * Math.min(1, dt * 8);
+
+                const tex = padHandle.holoTextures.get(occupant.color);
+                if (tex) {
+                  const mat = padHandle.holoSprite.material as THREE.MeshBasicMaterial;
+                  if (mat.map !== tex) {
+                    mat.map = tex;
+                    mat.needsUpdate = true;
+                  }
+                }
+                padHandle.holoSprite.visible = occupant.state !== 'launching';
+                padHandle.holoSprite.position.y = 1.76 + Math.sin(sim.time * 4.5 + padHandle.index) * 0.05;
+
+                if (occupant.state === 'igniting' || occupant.state === 'launching') {
+                  padHandle.ringMat.color.setHex(0xf97316);
+                  padHandle.ringMat.emissive.setHex(0xea580c);
+                  padHandle.ringMat.emissiveIntensity = 1.35 + Math.sin(sim.time * 24) * 0.4;
+                  padHandle.beaconMat.color.setHex(0xef4444);
+                  padHandle.beaconMat.emissive.setHex(0xdc2626);
+                } else {
+                  padHandle.ringMat.color.setHex(0xfacc15);
+                  padHandle.ringMat.emissive.setHex(0xf59e0b);
+                  padHandle.ringMat.emissiveIntensity = 0.85;
+                  padHandle.beaconMat.color.setHex(0xfacc15);
+                  padHandle.beaconMat.emissive.setHex(0xf59e0b);
+                }
+              }
+            }
+          }
+
+          sim.smokePool?.update(dt);
+
+          // 2. Update rolling sled exhaust puffs
           for (let i = sim.exhaust.length - 1; i >= 0; i--) {
             const ep = sim.exhaust[i];
             ep.x += ep.vx * dt;
@@ -701,14 +953,11 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
                   sound.playHop();
 
                   if (targetBus.boarded >= targetBus.capacity && targetBus.state === 'slot') {
-                    targetBus.state = 'departing';
-                    targetBus.departProgress = 0;
                     if (targetBus.slotIndex !== null) {
                       const slot = sim.slots[targetBus.slotIndex];
-                      targetBus.exitPath = buildDeparturePath3D(slot);
                       slot.vehicleId = null;
                     }
-                    sound.playBusDepart();
+                    assignRocketToLaunchPad(sim, targetBus);
                   }
                 }
               }
@@ -834,9 +1083,7 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
           } else {
             const unlockedSlots = sim.slots.filter((s) => !s.locked);
             const allUnlockedFull = unlockedSlots.every((s) => s.vehicleId !== null);
-            const anyExiting = sim.vehicles.some(
-              (v) => v.state === 'exiting' || v.state === 'departing'
-            );
+            const anyExiting = sim.vehicles.some((v) => v.state === 'exiting');
             const anyHopping = sim.passengers.some((psg) => psg.state === 'hopping');
 
             if (allUnlockedFull && !anyExiting && !anyHopping) {
@@ -895,6 +1142,10 @@ export const GameCanvas3D = React.forwardRef<GameCanvasHandle, GameCanvas3DProps
         renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
         renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
         crowd.dispose();
+        smokePool.dispose();
+        for (const h of simRef.current.vehicleMeshes.values()) {
+          h.flameTex.dispose();
+        }
         disposeGroupChildren(envHandles.roadStructuresGroup);
         envHandles.roadTex.dispose();
         exhaustGeo.dispose();

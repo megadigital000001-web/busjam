@@ -41,6 +41,12 @@ export const LOT_BOUNDS_3D = {
 
 export const EXIT_ROAD_Z = 3.92;
 export const EXIT_GATE_X = 4.65;
+export const LAUNCH_PAD_Z = 3.96;
+export const LAUNCH_PADS_3D = [
+  { index: 0, x: -2.85, z: LAUNCH_PAD_Z },
+  { index: 1, x: 0.0, z: LAUNCH_PAD_Z },
+  { index: 2, x: 2.85, z: LAUNCH_PAD_Z },
+] as const;
 
 // Road splines are built dynamically per RoadShapeId via roadShapes.ts
 
@@ -451,18 +457,40 @@ export function createInitialSlots3D(): Slot[] {
   }));
 }
 
-// Filled bus backs out of its bay onto the horizontal Exit Road below the slots (z = 3.92) and drives through the EXIT gate
-export function buildDeparturePath3D(slot: Slot): Point2D[] {
-  const roadZ = EXIT_ROAD_Z;
-  const turnPts: Point2D[] = [
+// 3 Launch Pads positioned cleanly below the 7 boarding cradles
+export function createInitialLaunchPads3D(): Array<{
+  index: number;
+  x: number;
+  z: number;
+  vehicleId: string | null;
+}> {
+  return LAUNCH_PADS_3D.map((p) => ({
+    index: p.index,
+    x: p.x,
+    z: p.z,
+    vehicleId: null,
+  }));
+}
+
+// Filled rocket rolls back out of its boarding dock onto the apron and straight onto its assigned Launch Pad
+export function buildTaxiToPadPath3D(
+  slot: Slot,
+  pad: { x: number; z: number }
+): Point2D[] {
+  const apronZ = slot.z + 1.12;
+  const dx = pad.x - slot.x;
+  const stepSign = Math.abs(dx) < 0.05 ? 1 : Math.sign(dx);
+  return [
     { x: slot.x, z: slot.z },
-    { x: slot.x + 0.12, z: slot.z + 0.72 },
-    { x: slot.x + 0.48, z: roadZ - 0.36 },
-    { x: slot.x + 1.05, z: roadZ },
-    { x: EXIT_GATE_X, z: roadZ },
-    { x: 9.2, z: roadZ },
+    { x: slot.x + dx * 0.12, z: apronZ },
+    { x: pad.x - stepSign * 0.45, z: pad.z },
+    { x: pad.x, z: pad.z },
   ];
-  return turnPts;
+}
+
+// Kept for compatibility
+export function buildDeparturePath3D(slot: Slot): Point2D[] {
+  return buildTaxiToPadPath3D(slot, LAUNCH_PADS_3D[1]);
 }
 
 export function getPolylineLength3D(pts: Point2D[]): number {

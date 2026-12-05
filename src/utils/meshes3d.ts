@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { COLOR_PALETTES, Passenger, Slot, Vehicle } from '../types/game';
+import { BusColor, COLOR_PALETTES, Passenger, Slot, Vehicle } from '../types/game';
 import {
   ActiveOverpass3D,
   ActiveRoadGeometry3D,
   ActiveTunnel3D,
-  EXIT_GATE_X,
-  EXIT_ROAD_Z,
   getFeederPosition3D,
   getOverpassLiftAtFrac,
   getRingPosition3D,
   getRoadGeometryForShape3D,
+  LAUNCH_PAD_Z,
+  LAUNCH_PADS_3D,
   ROAD_PLANE_H,
   ROAD_PLANE_W,
   ROAD_Z_BOTTOM,
@@ -19,6 +19,13 @@ import {
   worldToRoadUV,
 } from './geometry3d';
 import { getRoadShapeById, RoadShapeId } from './roadShapes';
+import {
+  createFlameSpriteSheetTexture,
+  createRocketBadgeTexture,
+  createSmokeSpriteSheetTexture,
+  ensureRocketFleetSprites,
+  setGridSpriteFrame,
+} from './rocketSprites';
 
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -758,11 +765,82 @@ function createBadgeSignTexture(
 
 
 
+export interface LaunchPadHandle {
+  index: number;
+  group: THREE.Group;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshStandardMaterial;
+  beaconMat: THREE.MeshStandardMaterial;
+  clampArm: THREE.Group;
+  holoSprite: THREE.Mesh;
+  holoTextures: Map<BusColor, THREE.CanvasTexture>;
+}
+
 export interface EnvironmentHandles {
   roadTex: THREE.CanvasTexture;
   roadStructuresGroup: THREE.Group;
   slotLockMeshes: Map<number, THREE.Mesh>;
   slotHitboxes: THREE.Mesh[];
+  launchPads: LaunchPadHandle[];
+}
+
+function createLaunchPadDeckTexture(padNum: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Outer octagonal hazard ring
+  ctx.save();
+  ctx.translate(128, 128);
+  ctx.beginPath();
+  ctx.arc(0, 0, 118, 0, Math.PI * 2);
+  ctx.fillStyle = '#334155';
+  ctx.fill();
+
+  // Yellow-black caution stripes ring
+  ctx.lineWidth = 22;
+  ctx.strokeStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.arc(0, 0, 102, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#0F172A';
+  ctx.setLineDash([18, 18]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 102, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Inner launch ring & blast target crosshairs
+  ctx.fillStyle = '#1E293B';
+  ctx.beginPath();
+  ctx.arc(0, 0, 82, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#0B1120';
+  ctx.beginPath();
+  ctx.arc(0, 0, 44, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#38BDF8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, 62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // "PAD 1" / "PAD 2" / "PAD 3" badge at bottom edge
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = 'bold 24px "Fredoka", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`PAD ${padNum}`, 0, 74);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export function buildEnvironment3D(
@@ -770,133 +848,192 @@ export function buildEnvironment3D(
   slots: Slot[],
   maxAnisotropy = 4
 ): EnvironmentHandles {
+  ensureRocketFleetSprites();
+
   const envGroup = new THREE.Group();
   const slotLockMeshes = new Map<number, THREE.Mesh>();
   const slotHitboxes: THREE.Mesh[] = [];
+  const launchPads: LaunchPadHandle[] = [];
 
-  // 1. Transparent Shadow-Catcher Ground over the 9:16 background image (for real bus/bay shadows)
+  // Pre-build cached rocket sprite textures for all 5 colors (used on gantry holo boards!)
+  const sharedHoloTextures = new Map<BusColor, THREE.CanvasTexture>();
+  (['green', 'cyan', 'white', 'orange', 'yellow'] as BusColor[]).forEach((col) => {
+    sharedHoloTextures.set(col, createRocketBadgeTexture(col));
+  });
+
+  // 1. Transparent Shadow-Catcher Ground over the 9:16 background image
   const shadowCatcher = new THREE.Mesh(
     new THREE.PlaneGeometry(20, 18),
-    new THREE.ShadowMaterial({ opacity: 0.22 })
+    new THREE.ShadowMaterial({ opacity: 0.24 })
   );
   shadowCatcher.rotation.x = -Math.PI / 2;
   shadowCatcher.position.set(0, 0.04, 7.6);
   shadowCatcher.receiveShadow = true;
   envGroup.add(shadowCatcher);
 
-  // 2. Dedicated Horizontal Exit Road BELOW the 7 Parking Bays (z = EXIT_ROAD_Z) + Right-Side EXIT Gate
-  const exitRoadGroup = new THREE.Group();
-  exitRoadGroup.position.set(0, 0.05, EXIT_ROAD_Z);
+  // 2. Spaceport Launch Apron & 3 Dedicated 3D Rocket Launch Pads below the 7 boarding cradles
+  const launchZoneGroup = new THREE.Group();
+  launchZoneGroup.position.set(0, 0.05, LAUNCH_PAD_Z);
 
-  const roadAsphalt = new THREE.Mesh(
-    new THREE.PlaneGeometry(16.0, 0.96),
+  const apronAsphalt = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(10.6, 1.92, 0.28), {
+      depth: 0.05,
+      bevelEnabled: false,
+    }),
     new THREE.MeshStandardMaterial({
-      color: 0x455068,
+      color: 0x3b465c,
       roughness: 0.85,
-      metalness: 0.04,
+      metalness: 0.05,
     })
   );
-  roadAsphalt.rotation.x = -Math.PI / 2;
-  roadAsphalt.receiveShadow = true;
-  exitRoadGroup.add(roadAsphalt);
+  apronAsphalt.rotation.x = Math.PI / 2;
+  apronAsphalt.position.set(0, 0.02, -0.18);
+  apronAsphalt.receiveShadow = true;
+  launchZoneGroup.add(apronAsphalt);
 
-  // Cream-white raised curbs matching the upper road style
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0xefe8d8, roughness: 0.65 });
-  const topCurb = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.09, 0.11), curbMat);
-  topCurb.position.set(0, 0.04, -0.52);
-  topCurb.receiveShadow = true;
-  exitRoadGroup.add(topCurb);
+  const apronRim = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(10.86, 2.14, 0.34), {
+      depth: 0.04,
+      bevelEnabled: false,
+    }),
+    new THREE.MeshStandardMaterial({ color: 0xe2d5be, roughness: 0.65 })
+  );
+  apronRim.rotation.x = Math.PI / 2;
+  apronRim.position.set(0, 0.005, -0.18);
+  apronRim.receiveShadow = true;
+  launchZoneGroup.add(apronRim);
 
-  const botCurb = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.09, 0.11), curbMat);
-  botCurb.position.set(0, 0.04, 0.52);
-  botCurb.receiveShadow = true;
-  exitRoadGroup.add(botCurb);
-
-  // White dashed lane center markers
-  const dashGeo = new THREE.PlaneGeometry(0.42, 0.07);
+  // Subtle yellow guide dashes on the taxiway apron
   const dashMat = new THREE.MeshBasicMaterial({
-    color: 0xdbe5f5,
+    color: 0xfacc15,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.72,
   });
-  for (let dx = -5.6; dx <= 3.1; dx += 0.88) {
+  const dashGeo = new THREE.PlaneGeometry(0.42, 0.065);
+  for (let dx = -4.2; dx <= 4.2; dx += 0.84) {
     const dMesh = new THREE.Mesh(dashGeo, dashMat);
     dMesh.rotation.x = -Math.PI / 2;
-    dMesh.position.set(dx, 0.01, 0);
-    exitRoadGroup.add(dMesh);
+    dMesh.position.set(dx, 0.032, -0.82);
+    launchZoneGroup.add(dMesh);
   }
 
-  // Painted "EXIT ->" pavement sign leading into the right exit gate
-  const exitPaveCanvas = document.createElement('canvas');
-  exitPaveCanvas.width = 256;
-  exitPaveCanvas.height = 96;
-  const epCtx = exitPaveCanvas.getContext('2d')!;
-  epCtx.clearRect(0, 0, 256, 96);
-  epCtx.fillStyle = '#4ADE80';
-  epCtx.font = 'bold 54px "Fredoka", sans-serif';
-  epCtx.textAlign = 'center';
-  epCtx.textBaseline = 'middle';
-  epCtx.fillText('EXIT ➔', 128, 50);
-  const exitPaveTex = new THREE.CanvasTexture(exitPaveCanvas);
-  exitPaveTex.colorSpace = THREE.SRGBColorSpace;
-  const exitPaveMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.55, 0.58),
-    new THREE.MeshBasicMaterial({ map: exitPaveTex, transparent: true, opacity: 0.92 })
-  );
-  exitPaveMesh.rotation.x = -Math.PI / 2;
-  exitPaveMesh.position.set(EXIT_GATE_X - 0.95, 0.015, 0);
-  exitRoadGroup.add(exitPaveMesh);
+  // Build 3 Detailed 3D Launch Pads (Left, Center, Right)
+  const steelDarkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.25 });
+  const trussRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
+  const trussWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
 
-  // Overhead 3D EXIT Arch Gate at x = EXIT_GATE_X
-  const postMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 });
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
-  for (const pz of [-0.52, 0.52]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.95, 12), postMat);
-    post.position.set(EXIT_GATE_X, 0.48, pz);
-    post.castShadow = true;
-    exitRoadGroup.add(post);
+  for (const padSpec of LAUNCH_PADS_3D) {
+    const padGroup = new THREE.Group();
+    padGroup.position.set(padSpec.x, 0.03, 0);
 
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.18), baseMat);
-    plinth.position.set(EXIT_GATE_X, 0.06, pz);
-    exitRoadGroup.add(plinth);
+    // Concrete octagon base plinth
+    const padPlinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.96, 1.06, 0.14, 8),
+      steelDarkMat
+    );
+    padPlinth.position.y = 0.06;
+    padPlinth.rotation.y = Math.PI / 8;
+    padPlinth.castShadow = true;
+    padPlinth.receiveShadow = true;
+    padGroup.add(padPlinth);
+
+    // Top painted deck plate ("PAD 1 / 2 / 3" + yellow/black hazard ring)
+    const deckTex = createLaunchPadDeckTexture(padSpec.index + 1);
+    const deckDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.92, 24),
+      new THREE.MeshBasicMaterial({ map: deckTex, transparent: true })
+    );
+    deckDisc.rotation.x = -Math.PI / 2;
+    deckDisc.position.y = 0.135;
+    padGroup.add(deckDisc);
+
+    // Glowing Status Ring around blast pit
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+    });
+    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.035, 10, 28), ringMat);
+    ringMesh.rotation.x = Math.PI / 2;
+    ringMesh.position.y = 0.14;
+    padGroup.add(ringMesh);
+
+    // Red-White Striped Launch Gantry Tower on left side of pad
+    const towerX = -0.82;
+    const towerZ = -0.34;
+    const towerBase = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28), steelDarkMat);
+    towerBase.position.set(towerX, 0.14, towerZ);
+    towerBase.castShadow = true;
+    padGroup.add(towerBase);
+
+    for (let seg = 0; seg < 4; seg++) {
+      const segMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.28, 0.16),
+        seg % 2 === 0 ? trussRedMat : trussWhiteMat
+      );
+      segMesh.position.set(towerX, 0.34 + seg * 0.28, towerZ);
+      segMesh.castShadow = true;
+      padGroup.add(segMesh);
+    }
+
+    // Beacon strobe on top of gantry tower
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0x4ade80,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+    });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), beaconMat);
+    beacon.position.set(towerX, 1.40, towerZ);
+    padGroup.add(beacon);
+
+    // Movable Umbilical Clamp Arm
+    const clampArm = new THREE.Group();
+    clampArm.position.set(towerX + 0.04, 0.92, towerZ);
+    const armBeam = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.09), trussWhiteMat);
+    armBeam.position.set(0.33, 0, 0);
+    armBeam.castShadow = true;
+    clampArm.add(armBeam);
+    const clampJaw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.24), steelDarkMat);
+    clampJaw.position.set(0.66, 0, 0);
+    clampArm.add(clampJaw);
+    // Start swung open slightly
+    clampArm.rotation.y = 0.85;
+    padGroup.add(clampArm);
+
+    // Holographic Rocket Sprite Indicator floating beside gantry when pad is active
+    const holoSprite = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.46, 0.60),
+      new THREE.MeshBasicMaterial({
+        map: sharedHoloTextures.get('cyan'),
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    holoSprite.position.set(towerX, 1.76, towerZ + 0.05);
+    holoSprite.rotation.x = -Math.PI * 0.18;
+    holoSprite.visible = false;
+    padGroup.add(holoSprite);
+
+    launchZoneGroup.add(padGroup);
+    launchPads.push({
+      index: padSpec.index,
+      group: padGroup,
+      ringMesh,
+      ringMat,
+      beaconMat,
+      clampArm,
+      holoSprite,
+      holoTextures: sharedHoloTextures,
+    });
   }
 
-  const signCanvas = document.createElement('canvas');
-  signCanvas.width = 256;
-  signCanvas.height = 96;
-  const sCtx = signCanvas.getContext('2d')!;
-  sCtx.fillStyle = '#16A34A';
-  sCtx.fillRect(0, 0, 256, 96);
-  sCtx.strokeStyle = '#FEF08A';
-  sCtx.lineWidth = 10;
-  sCtx.strokeRect(5, 5, 246, 86);
-  sCtx.fillStyle = '#FFFFFF';
-  sCtx.font = 'bold 52px "Fredoka", sans-serif';
-  sCtx.textAlign = 'center';
-  sCtx.textBaseline = 'middle';
-  sCtx.fillText('EXIT →', 128, 50);
-  const signTex = new THREE.CanvasTexture(signCanvas);
-  signTex.colorSpace = THREE.SRGBColorSpace;
+  envGroup.add(launchZoneGroup);
 
-  const archBeam = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 0.14, 1.18),
-    new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.4 })
-  );
-  archBeam.position.set(EXIT_GATE_X, 0.92, 0);
-  archBeam.castShadow = true;
-  exitRoadGroup.add(archBeam);
-
-  const signBoard = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.18, 0.44),
-    new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
-  );
-  signBoard.position.set(EXIT_GATE_X, 1.12, 0.02);
-  signBoard.rotation.x = -Math.PI * 0.26;
-  exitRoadGroup.add(signBoard);
-
-  envGroup.add(exitRoadGroup);
-
-  // 3. Exact Road Image Plane (/assets/aistudio/image_45302b30.png) with black background keyed out
+  // 3. Upper Road Plane (dynamically swapped per level across 10 road shapes + tunnels/underpasses)
   const roadTex = createRoadImageTexture(maxAnisotropy);
   const roadPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(ROAD_PLANE_W, ROAD_PLANE_H),
@@ -913,7 +1050,7 @@ export function buildEnvironment3D(
   roadPlane.receiveShadow = true;
   envGroup.add(roadPlane);
 
-  // 6. 7 Angled Parking Bays
+  // 4. 7 Angled Rocket Boarding Cradles
   const bayMat = new THREE.MeshStandardMaterial({ color: 0x2b3242, roughness: 0.78 });
   const bayRimMat = new THREE.MeshStandardMaterial({ color: 0x4b5671, roughness: 0.6 });
   const vipRimMat = new THREE.MeshStandardMaterial({
@@ -999,13 +1136,19 @@ export function buildEnvironment3D(
     roadStructuresGroup,
     slotLockMeshes,
     slotHitboxes,
+    launchPads,
   };
 }
 
 export interface VehicleMeshHandle {
   group: THREE.Group;
+  sledGroup: THREE.Group;
+  rocketPivot: THREE.Group;
+  rocketBodyGroup: THREE.Group;
   arrowMesh: THREE.Mesh;
   seatHeads: THREE.Mesh[];
+  flameGroup: THREE.Group;
+  flameTex: THREE.CanvasTexture;
   hitbox: THREE.Mesh;
 }
 
@@ -1018,122 +1161,185 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
 
   const bodyMat = new THREE.MeshStandardMaterial({
     color: pal.body,
-    roughness: 0.34,
-    metalness: 0.08,
+    roughness: 0.28,
+    metalness: 0.12,
   });
   const bodyDarkMat = new THREE.MeshStandardMaterial({
     color: pal.bodyDark,
-    roughness: 0.48,
-    metalness: 0.06,
+    roughness: 0.36,
+    metalness: 0.16,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const noseMat = new THREE.MeshStandardMaterial({
     color: pal.roof,
-    roughness: 0.3,
-    metalness: 0.05,
+    roughness: 0.24,
+    metalness: 0.1,
   });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x162033,
+    color: 0x0f2547,
+    emissive: 0x1e40af,
+    emissiveIntensity: 0.35,
     roughness: 0.12,
+    metalness: 0.35,
+  });
+  const sledMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.58,
     metalness: 0.25,
   });
   const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
-  const headlightMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
-    emissive: 0xfde047,
-    emissiveIntensity: 0.6,
+  const nozzleMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.42,
+    metalness: 0.65,
   });
 
-  // 1. Lower Chassis Slab
-  const baseGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(w, d, 0.11), {
-    depth: 0.18,
-    bevelEnabled: true,
-    bevelSize: 0.025,
-    bevelThickness: 0.025,
-  });
-  const baseMesh = new THREE.Mesh(baseGeo, bodyDarkMat);
-  baseMesh.rotation.x = Math.PI / 2;
-  baseMesh.position.y = 0.28;
-  baseMesh.castShadow = true;
-  baseMesh.receiveShadow = true;
-  group.add(baseMesh);
+  // 1. Mobile Wheeled Transporter Sled (stays flat on ground until rocket stands upright!)
+  const sledGroup = new THREE.Group();
+  const sledW = w * 0.78;
+  const sledD = d * 0.74;
+  const sledDeck = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(createRoundedRectShape(sledW, sledD, 0.08), {
+      depth: 0.06,
+      bevelEnabled: false,
+    }),
+    sledMat
+  );
+  sledDeck.rotation.x = Math.PI / 2;
+  sledDeck.position.y = 0.16;
+  sledDeck.castShadow = true;
+  sledDeck.receiveShadow = true;
+  sledGroup.add(sledDeck);
 
-  // 2. Main Body Cabin
-  const cabinGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(w * 0.96, d * 0.94, 0.1), {
-    depth: 0.22,
-    bevelEnabled: true,
-    bevelSize: 0.025,
-    bevelThickness: 0.025,
-  });
-  const cabinMesh = new THREE.Mesh(cabinGeo, bodyMat);
-  cabinMesh.rotation.x = Math.PI / 2;
-  cabinMesh.position.y = 0.48;
-  cabinMesh.castShadow = true;
-  cabinMesh.receiveShadow = true;
-  group.add(cabinMesh);
+  // Two curved cradle saddles supporting the horizontal rocket
+  for (const sx of [-sledW * 0.26, sledW * 0.24]) {
+    const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, sledD * 0.82), sledMat);
+    saddle.position.set(sx, 0.2, 0);
+    sledGroup.add(saddle);
+  }
 
-  // 3. Raised Roof Deck
-  const roofW = w * 0.72;
-  const roofD = d * 0.74;
-  const roofGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(roofW, roofD, 0.07), {
-    depth: 0.05,
-    bevelEnabled: true,
-    bevelSize: 0.015,
-    bevelThickness: 0.015,
-  });
-  const roofMesh = new THREE.Mesh(roofGeo, roofMat);
-  roofMesh.rotation.x = Math.PI / 2;
-  roofMesh.position.set(-w * 0.04, 0.54, 0);
-  group.add(roofMesh);
-
-  // 4. 4 Wheels
-  const wheelGeo = new THREE.CylinderGeometry(0.115, 0.115, 0.075, 10);
+  // 4 Transporter Wheels
+  const wheelGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.065, 10);
   const wheelPositions = [
-    [w * 0.28, 0.115, d * 0.47],
-    [w * 0.28, 0.115, -d * 0.47],
-    [-w * 0.28, 0.115, d * 0.47],
-    [-w * 0.28, 0.115, -d * 0.47],
+    [sledW * 0.32, 0.09, sledD * 0.5],
+    [sledW * 0.32, 0.09, -sledD * 0.5],
+    [-sledW * 0.32, 0.09, sledD * 0.5],
+    [-sledW * 0.32, 0.09, -sledD * 0.5],
   ];
   for (const [wx, wy, wz] of wheelPositions) {
     const wh = new THREE.Mesh(wheelGeo, wheelMat);
     wh.rotation.x = Math.PI / 2;
     wh.position.set(wx, wy, wz);
-    group.add(wh);
+    sledGroup.add(wh);
+  }
+  group.add(sledGroup);
+
+  // 2. Sculpted 3D Cartoon Toy Rocket inside rocketPivot (rotates smoothly Z: 0 -> +PI/2 on Launch Pad!)
+  const rocketPivot = new THREE.Group();
+  rocketPivot.position.set(0, 0.33, 0);
+  const rocketBodyGroup = new THREE.Group();
+  rocketPivot.add(rocketBodyGroup);
+
+  const rRad = d * 0.45;
+  const rLen = w * 0.96;
+  const halfL = rLen * 0.5;
+
+  // Lathe profile along +Y, then rotated -PI/2 around Z so nose cone points +X!
+  const lathePts: THREE.Vector2[] = [
+    new THREE.Vector2(0.001, -halfL * 0.98),
+    new THREE.Vector2(rRad * 0.62, -halfL * 0.94),
+    new THREE.Vector2(rRad * 0.96, -halfL * 0.52),
+    new THREE.Vector2(rRad * 1.04, 0),
+    new THREE.Vector2(rRad * 0.96, halfL * 0.36),
+    new THREE.Vector2(rRad * 0.72, halfL * 0.68),
+    new THREE.Vector2(rRad * 0.34, halfL * 0.9),
+    new THREE.Vector2(0.001, halfL * 1.02),
+  ];
+  const hullGeo = new THREE.LatheGeometry(lathePts, 18);
+  hullGeo.rotateZ(-Math.PI / 2);
+  const hullMesh = new THREE.Mesh(hullGeo, bodyMat);
+  hullMesh.castShadow = true;
+  hullMesh.receiveShadow = true;
+  rocketBodyGroup.add(hullMesh);
+
+  // Nose Cone Collar Stripe Ring
+  const stripeGeo = new THREE.TorusGeometry(rRad * 0.87, 0.024, 8, 20);
+  stripeGeo.rotateY(Math.PI / 2);
+  const stripeMesh = new THREE.Mesh(stripeGeo, bodyDarkMat);
+  stripeMesh.position.set(halfL * 0.47, 0, 0);
+  rocketBodyGroup.add(stripeMesh);
+
+  // Glossy Nose Dome Tip
+  const noseTipPts: THREE.Vector2[] = [
+    new THREE.Vector2(rRad * 0.85, halfL * 0.49),
+    new THREE.Vector2(rRad * 0.69, halfL * 0.71),
+    new THREE.Vector2(rRad * 0.33, halfL * 0.92),
+    new THREE.Vector2(0.001, halfL * 1.03),
+  ];
+  const noseGeo = new THREE.LatheGeometry(noseTipPts, 16);
+  noseGeo.rotateZ(-Math.PI / 2);
+  const noseMesh = new THREE.Mesh(noseGeo, noseMat);
+  noseMesh.castShadow = true;
+  rocketBodyGroup.add(noseMesh);
+
+  // 3 Swept Tail Fins (Left, Right, and Dorsal Top) matching rocket_fleet_sprites!
+  const finShape = new THREE.Shape();
+  finShape.moveTo(0, 0);
+  finShape.lineTo(-rLen * 0.24, rRad * 0.98);
+  finShape.lineTo(-rLen * 0.34, rRad * 0.82);
+  finShape.lineTo(-rLen * 0.24, 0);
+  finShape.closePath();
+
+  const finGeo = new THREE.ExtrudeGeometry(finShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelSize: 0.012,
+    bevelThickness: 0.012,
+  });
+  finGeo.translate(0, 0, -0.018);
+
+  const finRotAngles = [0, (Math.PI * 2) / 3, (-Math.PI * 2) / 3];
+  for (const ang of finRotAngles) {
+    const finHolder = new THREE.Group();
+    finHolder.position.set(-halfL * 0.46, 0, 0);
+    finHolder.rotation.x = ang;
+    const finMesh = new THREE.Mesh(finGeo, bodyDarkMat);
+    finMesh.position.y = rRad * 0.65;
+    finMesh.castShadow = true;
+    finHolder.add(finMesh);
+    rocketBodyGroup.add(finHolder);
   }
 
-  // 5. Front Curved Windshield & Rear Window
-  const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.18, d * 0.76), glassMat);
-  frontGlass.position.set(w * 0.37, 0.43, 0);
-  frontGlass.rotation.z = -0.35;
-  group.add(frontGlass);
+  // Flared Engine Nozzle Bell at Aft (-X)
+  const nozzleGeo = new THREE.CylinderGeometry(rRad * 0.38, rRad * 0.62, rLen * 0.14, 14);
+  nozzleGeo.rotateZ(-Math.PI / 2);
+  const nozzleMesh = new THREE.Mesh(nozzleGeo, nozzleMat);
+  nozzleMesh.position.set(-halfL * 0.98, 0, 0);
+  nozzleMesh.castShadow = true;
+  rocketBodyGroup.add(nozzleMesh);
 
-  const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, d * 0.68), glassMat);
-  rearGlass.position.set(-w * 0.44, 0.42, 0);
-  group.add(rearGlass);
-
-  // 6. Individual Side Window Panes along both flanks (matching the video!)
-  const winCount = v.size === 'car' ? 2 : v.size === 'van' ? 3 : 4;
-  const winW = (w * 0.56) / winCount - 0.04;
-  const sideWinGeo = new THREE.BoxGeometry(winW, 0.11, d * 0.99);
-  for (let i = 0; i < winCount; i++) {
-    const wx = -w * 0.27 + ((i + 0.5) / winCount) * (w * 0.56);
-    const winMesh = new THREE.Mesh(sideWinGeo, glassMat);
-    winMesh.position.set(wx, 0.40, 0);
-    group.add(winMesh);
+  // Glowing Dark Blue Porthole Windows on Both Flanks & Dorsal Canopy
+  const portCount = v.size === 'car' ? 1 : v.size === 'van' ? 2 : 3;
+  const portRimGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.035, 12);
+  const portGlassGeo = new THREE.SphereGeometry(0.052, 10, 8);
+  for (let i = 0; i < portCount; i++) {
+    const px = -halfL * 0.16 + (portCount === 1 ? 0.08 : (i / (portCount - 1)) * halfL * 0.56);
+    for (const side of [-1, 1]) {
+      const pHolder = new THREE.Group();
+      pHolder.position.set(px, rRad * 0.25, side * rRad * 0.92);
+      pHolder.rotation.x = (side * Math.PI) / 2;
+      const pRim = new THREE.Mesh(portRimGeo, bodyDarkMat);
+      const pGlass = new THREE.Mesh(portGlassGeo, glassMat);
+      pGlass.position.y = 0.01;
+      pHolder.add(pRim, pGlass);
+      rocketBodyGroup.add(pHolder);
+    }
   }
 
-  // 7. Headlights on Front Bumper (+X)
-  const hlGeo = new THREE.SphereGeometry(0.045, 8, 6);
-  const hlL = new THREE.Mesh(hlGeo, headlightMat);
-  hlL.position.set(w * 0.49, 0.22, -d * 0.3);
-  const hlR = new THREE.Mesh(hlGeo, headlightMat);
-  hlR.position.set(w * 0.49, 0.22, d * 0.3);
-  group.add(hlL, hlR);
-
-  // 8. Crisp Raised Directional Arrow on Roof (points +X)
+  // 3. Crisp Directional Arrow on Top (points +X toward launch exit)
   const arrowShape = new THREE.Shape();
-  const al = Math.min(0.30, roofW * 0.37);
-  const aw = 0.06;
-  const hw = 0.15;
+  const al = Math.min(0.28, rLen * 0.27);
+  const aw = 0.055;
+  const hw = 0.135;
   arrowShape.moveTo(-al, -aw);
   arrowShape.lineTo(al * 0.25, -aw);
   arrowShape.lineTo(al * 0.25, -hw);
@@ -1156,29 +1362,55 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
     })
   );
   arrowMesh.rotation.x = Math.PI / 2;
-  arrowMesh.position.set(-w * 0.04, 0.57, 0);
-  group.add(arrowMesh);
+  arrowMesh.position.set(halfL * 0.04, rRad * 1.06, 0);
+  rocketBodyGroup.add(arrowMesh);
 
-  // 9. Seated Passenger Heads on Roof (shown once parked in slot)
+  // 4. Seated Passenger Heads peeking along the Rocket Cabin Roof once boarded!
   const seatHeads: THREE.Mesh[] = [];
   const cols = v.size === 'car' ? 2 : v.size === 'van' ? 3 : 4;
-  const seatMat = new THREE.MeshStandardMaterial({ color: pal.passengerShirt, roughness: 0.4 });
-  const seatGeo = new THREE.SphereGeometry(0.075, 8, 6);
+  const seatMat = new THREE.MeshStandardMaterial({ color: pal.passengerShirt, roughness: 0.35 });
+  const seatGeo = new THREE.SphereGeometry(0.068, 8, 6);
   for (let c = 0; c < cols; c++) {
     for (let r = 0; r < 2; r++) {
-      const sx = -w * 0.04 + ((c + 0.5) / cols - 0.5) * (roofW * 0.78);
-      const sz = (r === 0 ? -1 : 1) * (roofD * 0.24);
+      const sx = -halfL * 0.28 + ((c + 0.5) / cols) * (halfL * 0.68);
+      const sz = (r === 0 ? -1 : 1) * (rRad * 0.34);
       const head = new THREE.Mesh(seatGeo, seatMat);
-      head.position.set(sx, 0.58, sz);
+      head.position.set(sx, rRad * 0.96, sz);
       head.visible = false;
-      group.add(head);
+      rocketBodyGroup.add(head);
       seatHeads.push(head);
     }
   }
 
-  // 10. Invisible Raycast Hitbox
+  // 5. Animated 8-Frame Thruster Flame Plume attached to Engine Nozzle (-X)
+  const flameTex = createFlameSpriteSheetTexture();
+  const flameGroup = new THREE.Group();
+  const flameLen = rLen * 1.15;
+  const flameW = d * 1.18;
+  flameGroup.position.set(-halfL * 1.02 - flameLen * 0.45, 0, 0);
+  flameGroup.visible = false;
+
+  const flameMat = new THREE.MeshBasicMaterial({
+    map: flameTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const flameGeo = new THREE.PlaneGeometry(flameW, flameLen);
+  const flameA = new THREE.Mesh(flameGeo, flameMat);
+  flameA.rotation.z = -Math.PI / 2;
+  const flameB = new THREE.Mesh(flameGeo, flameMat);
+  flameB.rotation.z = -Math.PI / 2;
+  flameB.rotation.x = Math.PI / 2;
+  flameGroup.add(flameA, flameB);
+  rocketBodyGroup.add(flameGroup);
+
+  group.add(rocketPivot);
+
+  // 6. Invisible Raycast Hitbox
   const hitbox = new THREE.Mesh(
-    new THREE.BoxGeometry(w + 0.14, 0.75, d + 0.14),
+    new THREE.BoxGeometry(w + 0.14, 0.78, d + 0.14),
     new THREE.MeshBasicMaterial({ visible: false })
   );
   hitbox.position.y = 0.34;
@@ -1188,7 +1420,150 @@ export function createVehicleGroup3D(v: Vehicle): VehicleMeshHandle {
   group.position.set(v.x, 0.05, v.z);
   group.rotation.y = -v.angle;
 
-  return { group, arrowMesh, seatHeads, hitbox };
+  return {
+    group,
+    sledGroup,
+    rocketPivot,
+    rocketBodyGroup,
+    arrowMesh,
+    seatHeads,
+    flameGroup,
+    flameTex,
+    hitbox,
+  };
+}
+
+export interface SmokePuff {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+  tex: THREE.CanvasTexture;
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+}
+
+// Animated 8-frame Smoke/Steam Sprite Sheet Pool for Launch Pads & Sky Trail!
+export class LaunchSmokePool3D {
+  private pool: SmokePuff[] = [];
+  private cursor = 0;
+
+  constructor(scene: THREE.Scene, count = 36) {
+    const baseTex = createSmokeSpriteSheetTexture();
+    for (let i = 0; i < count; i++) {
+      const tex = baseTex.clone();
+      tex.needsUpdate = true;
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      scene.add(sprite);
+      this.pool.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 1,
+        maxAge: 1,
+        startScale: 0.4,
+        endScale: 1.4,
+        tex,
+        sprite,
+        mat,
+      });
+    }
+  }
+
+  public spawn(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    startScale = 0.55,
+    endScale = 1.65,
+    maxAge = 0.78
+  ) {
+    const p = this.pool[this.cursor];
+    this.cursor = (this.cursor + 1) % this.pool.length;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.age = 0;
+    p.maxAge = maxAge;
+    p.startScale = startScale;
+    p.endScale = endScale;
+    p.sprite.visible = true;
+    p.sprite.position.set(x, y, z);
+    p.sprite.scale.setScalar(startScale);
+    p.mat.opacity = 0.92;
+    // Sync freshly loaded image if clone happened before onload completed
+    const base = createSmokeSpriteSheetTexture();
+    if (p.tex.image !== base.image) {
+      p.tex.image = base.image;
+      p.tex.needsUpdate = true;
+    }
+    setGridSpriteFrame(p.tex, 0, 4, 2);
+  }
+
+  public update(dt: number) {
+    const base = createSmokeSpriteSheetTexture();
+    for (const p of this.pool) {
+      if (!p.sprite.visible) continue;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.sprite.visible = false;
+        continue;
+      }
+      const t = p.age / p.maxAge;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vx *= 0.96;
+      p.vz *= 0.96;
+      p.sprite.position.set(p.x, p.y, p.z);
+      const sc = p.startScale + (p.endScale - p.startScale) * Math.sqrt(t);
+      p.sprite.scale.setScalar(sc);
+      p.mat.opacity = Math.max(0, (1 - t * t) * 0.88);
+
+      if (p.tex.image !== base.image) {
+        p.tex.image = base.image;
+        p.tex.needsUpdate = true;
+      }
+      const frame = Math.min(7, Math.floor(t * 8));
+      setGridSpriteFrame(p.tex, frame, 4, 2);
+    }
+  }
+
+  public clear() {
+    for (const p of this.pool) {
+      p.sprite.visible = false;
+      p.age = p.maxAge;
+    }
+  }
+
+  public dispose() {
+    for (const p of this.pool) {
+      p.mat.dispose();
+      p.tex.dispose();
+    }
+  }
 }
 
 // High-performance InstancedMesh Articulated 3D Walking Crowd (Bigger, Chunkier & Smooth!)

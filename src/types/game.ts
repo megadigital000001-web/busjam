@@ -102,13 +102,33 @@ export interface Vehicle {
   angle: number;
   width: number;
   depth: number;
-  state: 'lot' | 'exiting' | 'slot' | 'departing' | 'gone';
+  state:
+    | 'lot'
+    | 'exiting'
+    | 'slot'
+    | 'waiting_pad'
+    | 'taxi_to_pad'
+    | 'erecting'
+    | 'igniting'
+    | 'launching'
+    | 'gone';
   slotIndex: number | null;
+  padIndex?: number | null;
+  padTimer?: number;
+  uprightProgress?: number;
+  launchY?: number;
   bumpTimer: number;
   exitPath: Point2D[];
   exitProgress: number;
   departProgress: number;
   lastBoardTime: number;
+}
+
+export interface LaunchPad {
+  index: number;
+  x: number;
+  z: number;
+  vehicleId: string | null;
 }
 
 export interface Slot {
